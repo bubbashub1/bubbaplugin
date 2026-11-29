@@ -51,3 +51,8 @@ Bubba Hub is a standalone PHP/JavaScript application, not a WordPress-rendered s
 ## Verification boundary
 
 Repository code, PR metadata and the current feature-branch files were reviewed. This update has not been deployed to staging and has not been tested in a browser or against a live staging database/server filesystem. The media inventory lists only files present on the deployment where it runs.
+
+
+## Homepage layout preview — 29 November 2026
+
+The Site Manager's sample preview now includes a non-publishing outline of the homepage structure. It keeps the search hero and footer fixed and reflects the current unsaved visibility and order of the six optional homepage sections. The outline is intentionally labelled as a structural preview, not a full page render. It uses a small pure JavaScript model with automated tests for valid/invalid order and visibility. No public homepage, database setting, or published snapshot is changed by preview interaction; persistence remains behind the existing explicit Save draft and Publish settings actions.
