@@ -31,3 +31,23 @@
 .bhsm-tool-link:focus-visible{outline:3px solid #3c8e96;outline-offset:3px}
 .bhsm-tools-note{margin:13px 0 0;padding:11px 13px;border-left:3px solid #3c8e96;background:#f3f8f5;color:#506458;font-size:.84rem;line-height:1.5}
 @media(max-width:640px){.bhsm-tools-grid{grid-template-columns:1fr}}
+
+/* Admin-only homepage outline preview; it never writes or publishes settings. */
+.bhsm-preview-stage{display:grid;justify-items:center;gap:16px;width:100%;box-sizing:border-box}
+.bhsm-home-preview{width:100%;max-width:760px;display:grid;gap:8px;box-sizing:border-box;color:#31533d}
+.bhsm-home-preview-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.bhsm-home-preview-heading>div{display:grid;gap:3px}
+.bhsm-home-preview-heading strong{font-size:.92rem;color:#244d37}
+.bhsm-home-preview-heading small{font-size:.76rem;line-height:1.4;color:#718075}
+#homepagePreviewSummary{font-size:.78rem;font-weight:800;color:#315d40}
+.bhsm-home-preview-fixed,.bhsm-home-preview-list li{display:flex;justify-content:space-between;align-items:center;gap:12px;min-width:0;padding:10px 12px;border:1px solid #d4e1d6;border-radius:10px;background:#fff}
+.bhsm-home-preview-fixed{background:#e4eee5;border-style:dashed}
+.bhsm-home-preview-fixed strong{font-size:.84rem;color:#244d37}
+.bhsm-home-preview-fixed small{font-size:.74rem;color:#617568;text-align:right}
+.bhsm-home-preview-list{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.bhsm-home-preview-list li{font-size:.82rem;font-weight:700;color:#31533d}
+.bhsm-home-preview-list li.is-hidden{background:#f5f6f5;border-style:dashed;color:#89938b}
+.bhsm-home-preview-state{flex:0 0 auto;padding:4px 8px;border-radius:999px;background:#e8f2e9;color:#315d40;font-size:.7rem;font-weight:850}
+.bhsm-home-preview-list li.is-hidden .bhsm-home-preview-state{background:#eceeed;color:#69736c}
+.bhsm-preview-stage.mobile{width:100%;max-width:390px}
+@media(max-width:480px){.bhsm-home-preview-fixed,.bhsm-home-preview-list li{align-items:flex-start}.bhsm-home-preview-fixed{flex-direction:column;gap:3px}.bhsm-home-preview-fixed small{text-align:left}.bhsm-home-preview-list li{font-size:.76rem}}
