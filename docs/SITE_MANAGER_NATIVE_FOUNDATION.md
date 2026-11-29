@@ -63,3 +63,14 @@ Record each item as pass/fail on the deployed staging branch; do not infer brows
 - [ ] No unexpected colour changes occur when only accent or body text is changed.
 
 A successful PHP/JavaScript workflow is a syntax gate only. It is not a substitute for this staging checklist.
+
+
+## Homepage layout outline preview — 29 November 2026
+
+- The Site Manager sample preview now includes an admin-only homepage layout outline beneath the design sample.
+- It shows the protected search hero and footer as fixed anchors, then lists the six optional homepage sections in the selected order.
+- Each optional section is labelled Visible or Hidden; checkbox changes and up/down reordering update the outline immediately.
+- A small pure helper normalises the six-key order and builds a visibility model. Invalid, incomplete or duplicate orders fall back to the safe default; only an explicit boolean false hides a section.
+- The outline is not a full rendered homepage preview and does not call a publish endpoint. It reads unsaved form state only. Existing Save draft and Publish settings actions remain separate.
+- Node tests cover default/custom/invalid order, default visibility, explicit hiding and visibility after reordering. GitHub Actions checks helper syntax and runs these tests.
+- This is a code-level preview aid only; staging browser QA is still required to confirm responsive presentation and the existing homepage publish flow.
