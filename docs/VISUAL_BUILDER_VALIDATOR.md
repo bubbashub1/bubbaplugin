@@ -24,3 +24,17 @@ This validator is not yet wired into page-save endpoints. Do not treat the schem
 ## Link destination validation
 
 The v1 validator accepts validated HTTP(S) URLs, valid email addresses with the `mailto:` scheme, and telephone numbers with the `tel:` scheme. Same-origin root-relative, fragment and query references are accepted. Protocol-relative URLs, control characters, backslashes, malformed email/telephone destinations, and executable/data schemes are rejected. The public renderer must still escape text and emit only validated href attributes.
+
+## Native Site Manager settings validation
+
+The global design-token and homepage settings payload is validated separately by `api/site-settings-validation.php`. This helper is pure and can be tested without a database or administrator session.
+
+Run:
+
+```sh
+php -l api/site-settings-validation.php
+php tests/site-settings-validation.php
+php -l api/admin-site-settings.php
+```
+
+The validator allow-lists the supported colour, font, radius and spacing values; the six known homepage section visibility keys; and a complete, unique six-key homepage order. Omitted homepage fields retain the established defaults for older clients/snapshots. The admin endpoint additionally rejects unknown request-envelope fields, unsupported actions, cross-origin browser writes, Fetch Metadata requests marked cross-site, and request bodies larger than 16 KiB. These checks do not substitute for staging authentication, CSRF, database persistence and browser QA.
