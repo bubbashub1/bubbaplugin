@@ -56,3 +56,7 @@ Repository code, PR metadata and the current feature-branch files were reviewed.
 ## Homepage layout preview — 29 November 2026
 
 The Site Manager's sample preview now includes a non-publishing outline of the homepage structure. It keeps the search hero and footer fixed and reflects the current unsaved visibility and order of the six optional homepage sections. The outline is intentionally labelled as a structural preview, not a full page render. It uses a small pure JavaScript model with automated tests for valid/invalid order and visibility. No public homepage, database setting, or published snapshot is changed by preview interaction; persistence remains behind the existing explicit Save draft and Publish settings actions.
+
+## Site Manager settings validation hardening — 30 November 2026
+
+A review of the existing settings endpoint found that token and homepage validation was embedded in the request handler, unknown payload fields were silently ignored, and the endpoint had no request-size or same-origin/Fetch Metadata guard. The validation rules have been extracted to `api/site-settings-validation.php` so they can be tested without a database or administrator session. The API now uses that helper, rejects unknown request-envelope fields and unsupported actions, caps request bodies at 16 KiB, and applies same-origin/Fetch Metadata checks to writes. The existing `bh_site_settings` table, draft/published columns, session guard, CSRF token, setup action and public read API remain in place. No migration or data rewrite is required.
