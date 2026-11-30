@@ -12,6 +12,30 @@ function assert_site_settings_test(bool $pass, string $name): void {
 }
 
 $defaults = bh_site_manager_default_settings();
+assert_site_settings_test(
+    bh_site_manager_origin_matches_request('https://staging.example.test', 'https', 'staging.example.test'),
+    'same HTTPS origin with default port accepted'
+);
+assert_site_settings_test(
+    bh_site_manager_origin_matches_request('https://staging.example.test:443', 'https', 'staging.example.test'),
+    'same HTTPS origin with explicit default port accepted'
+);
+assert_site_settings_test(
+    !bh_site_manager_origin_matches_request('http://staging.example.test', 'https', 'staging.example.test'),
+    'different origin scheme rejected'
+);
+assert_site_settings_test(
+    !bh_site_manager_origin_matches_request('https://staging.example.test:8443', 'https', 'staging.example.test'),
+    'different origin port rejected'
+);
+assert_site_settings_test(
+    !bh_site_manager_origin_matches_request('https://other.example.test', 'https', 'staging.example.test'),
+    'different origin host rejected'
+);
+assert_site_settings_test(
+    !bh_site_manager_origin_matches_request('https://staging.example.test/admin', 'https', 'staging.example.test'),
+    'Origin header containing a path rejected'
+);
 $valid = bh_site_manager_validate_settings($defaults);
 assert_site_settings_test($valid['ok'] === true, 'default settings are valid');
 assert_site_settings_test(($valid['settings'] ?? null) === $defaults, 'default settings are preserved');
