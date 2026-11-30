@@ -29,6 +29,41 @@ function bh_site_manager_default_settings(): array {
 }
 
 /**
+ * Compare a browser Origin header with the current request origin, including
+ * scheme and effective port. The request host must come from HTTP_HOST.
+ */
+function bh_site_manager_origin_matches_request(string $origin, string $requestScheme, string $requestHost): bool {
+    $requestScheme = strtolower($requestScheme);
+    if (!in_array($requestScheme, ['http', 'https'], true)) {
+        return false;
+    }
+
+    $originParts = parse_url($origin);
+    $requestParts = parse_url($requestScheme . '://' . $requestHost);
+    if (!is_array($originParts) || !is_array($requestParts)) {
+        return false;
+    }
+    if (isset($originParts['user']) || isset($originParts['pass']) || isset($originParts['query']) || isset($originParts['fragment'])) {
+        return false;
+    }
+    if (isset($originParts['path']) && !in_array($originParts['path'], ['', '/'], true)) {
+        return false;
+    }
+
+    $originScheme = strtolower((string) ($originParts['scheme'] ?? ''));
+    $originHost = strtolower(rtrim((string) ($originParts['host'] ?? ''), '.'));
+    $currentHost = strtolower(rtrim((string) ($requestParts['host'] ?? ''), '.'));
+    if ($originScheme !== $requestScheme || $originHost === '' || $originHost !== $currentHost) {
+        return false;
+    }
+
+    $defaultPort = $requestScheme === 'https' ? 443 : 80;
+    $originPort = $originParts['port'] ?? $defaultPort;
+    $requestPort = $requestParts['port'] ?? $defaultPort;
+    return $originPort === $requestPort;
+}
+
+/**
  * @return array{ok:bool,settings?:array,error?:string}
  */
 function bh_site_manager_validate_settings(mixed $input): array {
