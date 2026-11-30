@@ -74,3 +74,12 @@ A successful PHP/JavaScript workflow is a syntax gate only. It is not a substitu
 - The outline is not a full rendered homepage preview and does not call a publish endpoint. It reads unsaved form state only. Existing Save draft and Publish settings actions remain separate.
 - Node tests cover default/custom/invalid order, default visibility, explicit hiding and visibility after reordering. GitHub Actions checks helper syntax and runs these tests.
 - This is a code-level preview aid only; staging browser QA is still required to confirm responsive presentation and the existing homepage publish flow.
+
+## Settings request validation — 30 November 2026
+
+- The admin settings endpoint now delegates write-payload validation to the pure `api/site-settings-validation.php` helper. The helper has no session, database, request-global or output side effects.
+- The validator rejects unknown top-level design tokens, unsupported colour/font/radius/spacing values, unknown homepage section keys, non-boolean visibility, and incomplete, duplicate or non-list homepage order arrays.
+- Older settings payloads that omit the optional homepage visibility/order fields receive the established all-visible/default-order values.
+- The endpoint now rejects unknown request-envelope fields, unsupported actions, cross-origin POSTs when an Origin header is present, Fetch Metadata requests marked cross-site, and request bodies over 16 KiB.
+- `tests/site-settings-validation.php` exercises valid defaults/custom values, backward-compatible omitted homepage fields, and invalid types, unknown keys and bounds. GitHub Actions lints the helper and endpoint and runs the pure validator tests.
+- These are repository-level validation checks. They do not replace authenticated staging API tests, database persistence checks or browser QA.
