@@ -76,9 +76,9 @@ try {
     // browser requests before reading or applying any settings.
     $origin = trim((string) ($_SERVER['HTTP_ORIGIN'] ?? ''));
     if ($origin !== '') {
-        $originHost = parse_url($origin, PHP_URL_HOST);
-        $requestHost = parse_url('https://' . (string) ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST);
-        if (!is_string($originHost) || !is_string($requestHost) || strcasecmp($originHost, $requestHost) !== 0) {
+        $requestScheme = !empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off' ? 'https' : 'http';
+        $requestHost = (string) ($_SERVER['HTTP_HOST'] ?? '');
+        if (!bh_site_manager_origin_matches_request($origin, $requestScheme, $requestHost)) {
             bhsm_out(403, ['ok' => false, 'error' => 'This Site Manager request must come from the same website.']);
         }
     }
