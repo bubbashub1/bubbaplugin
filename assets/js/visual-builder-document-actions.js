@@ -9,6 +9,45 @@ function duplicateSection(source,createId){
  });
  return copy;
 }
+function moveSection(sections,sourceId,targetId,position='before'){
+ if(!Array.isArray(sections)||!['before','after'].includes(position)||sourceId===targetId)return sections;
+ const sourceIndex=sections.findIndex(section=>section&&section.id===sourceId);
+ const targetIndex=sections.findIndex(section=>section&&section.id===targetId);
+ if(sourceIndex<0||targetIndex<0)return sections;
+ const next=sections.slice(),moving=next.splice(sourceIndex,1)[0];
+ const adjustedTarget=next.findIndex(section=>section&&section.id===targetId);
+ if(adjustedTarget<0)return sections;
+ next.splice(adjustedTarget+(position==='after'?1:0),0,moving);
+ return next.every((section,index)=>section===sections[index])?sections:next;
+}
+function resizeSection(source,size,device='desktop'){
+ if(!source||source.type!=='section'||!source.props||typeof source.props!=='object'||!size||typeof size!=='object')throw new TypeError('A valid section and size object are required.');
+ const clamp=(value,min,max,fallback)=>{const number=Number(value);return Number.isFinite(number)?Math.max(min,Math.min(max,Math.round(number))):fallback;};
+ const base=source.props,baseWidth=clamp(base.width,25,100,100),baseHeight=clamp(base.min_height,0,800,0);
+ const oldMobile=base.mobile&&typeof base.mobile==='object'&&!Array.isArray(base.mobile)?base.mobile:{};
+ const currentWidth=device==='mobile'?clamp(oldMobile.width,25,100,baseWidth):baseWidth;
+ const currentHeight=device==='mobile'?clamp(oldMobile.min_height,0,800,baseHeight):baseHeight;
+ const width=Object.prototype.hasOwnProperty.call(size,'width')?clamp(size.width,25,100,currentWidth):currentWidth;
+ const height=Object.prototype.hasOwnProperty.call(size,'height')?clamp(size.height,0,800,currentHeight):currentHeight;
+ const props={...base};
+ if(device==='mobile'){
+  const inherited={
+   width:baseWidth,
+   padding:clamp(base.padding,0,96,24),
+   gap:clamp(base.gap,0,64,16),
+   min_height:baseHeight,
+   radius:clamp(base.radius,0,48,12),
+   border_width:clamp(base.border_width,0,8,0),
+   margin_bottom:clamp(base.margin_bottom,0,96,18),
+   align:['left','center','right'].includes(base.align)?base.align:'center'
+  };
+  props.mobile={...inherited,...oldMobile,width,min_height:height};
+ }else{
+  if(Object.prototype.hasOwnProperty.call(size,'width'))props.width=width;
+  if(Object.prototype.hasOwnProperty.call(size,'height'))props.min_height=height;
+ }
+ return {...source,props};
+}
 function createHistory(limit=50){
  const max=Number.isInteger(limit)?Math.max(1,Math.min(100,limit)):50;
  const undoStack=[],redoStack=[];
@@ -81,7 +120,7 @@ function commitInlineText(block,value){
  block.props.text=text;
  return {ok:true,changed,text};
 }
-const api=Object.freeze({duplicateSection,createHistory,canInlineEdit,normaliseInlineText,commitInlineText,normaliseImagePresentation,imagePresentationStyle});
+const api=Object.freeze({duplicateSection,moveSection,resizeSection,createHistory,canInlineEdit,normaliseInlineText,commitInlineText,normaliseImagePresentation,imagePresentationStyle});
 if(typeof window!=='undefined')window.BHVisualBuilderDocumentActions=api;
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })();
