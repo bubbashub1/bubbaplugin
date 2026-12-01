@@ -60,3 +60,8 @@ The Visual Builder Media tab reads up to 250 validated raster images from the cu
 Image blocks support constrained presentation settings: `fit` (`contain` or `cover`), `aspect_ratio` (`auto`, `16:9`, `4:3`, `1:1` or `3:4`) and horizontal/vertical focal positions (`position_x` and `position_y`, integer percentages from 0 to 100). Existing documents omit these optional values and retain natural image dimensions with a centred, contained default. Cropping is visible only when a fixed frame shape and Cover are selected; focal-point controls are disabled otherwise. All values are allow-listed in the PHP validator and remain private-draft presentation data.
 
 The separate File Manager at `/library/` remains a distinct tool. Its existing API is GitHub-backed and hard-coded to `main`, so it must not be used for staging Visual Builder writes or staging uploads. Images are added explicitly to private structured drafts; existing page images are not automatically converted.
+
+
+## Constrained container gestures — 1 December 2026
+
+The selected private-draft container has pointer/touch handles for width, minimum height and combined corner resizing, plus a grip for reordering containers within the page flow. Resizing uses the existing allow-listed `width` and `min_height` properties; moving changes only the order of top-level section records. Desktop and Tablet gestures update base settings. Mobile gestures update the mobile override, seeded from desktop values when first needed. Keyboard alternatives remain the inspector sliders and Move up/Move down buttons. Gesture changes are draft-only, checkpointed once for Undo, and reverted on pointer cancellation. There is no arbitrary CSS, free-positioning, schema change, public rendering or publishing path.
