@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {duplicateSection,canInlineEdit,normaliseInlineText,commitInlineText,normaliseImagePresentation,imagePresentationStyle}=require('../assets/js/visual-builder-document-actions.js');
+const {duplicateSection,moveSection,resizeSection,canInlineEdit,normaliseInlineText,commitInlineText,normaliseImagePresentation,imagePresentationStyle}=require('../assets/js/visual-builder-document-actions.js');
 const source={id:'container-1',type:'section',props:{background:'#f4f8f7',padding:24,mobile:{width:90,padding:12,align:'center'}},children:[{id:'heading-1',type:'heading',props:{text:'Hello',level:2}},{id:'button-1',type:'button',props:{text:'Go',href:'/directory.html'}}]};
 const original=JSON.parse(JSON.stringify(source));
 let counter=0;
@@ -37,4 +37,32 @@ assert.deepEqual(normaliseImagePresentation({fit:'cover',aspect_ratio:'16:9',pos
 assert.deepEqual(normaliseImagePresentation({fit:'stretch',aspect_ratio:'2:1',position_x:-10,position_y:150}),{fit:'contain',aspectRatio:'auto',positionX:0,positionY:100},'invalid image presentation values fall back to safe defaults and clamp focal points');
 assert.equal(imagePresentationStyle({}),'object-fit:contain;object-position:50% 50%;','legacy image preview keeps its natural shape');
 assert.equal(imagePresentationStyle({fit:'cover',aspect_ratio:'16:9',position_x:25,position_y:70}),'display:block;width:100%;height:auto;aspect-ratio:16 / 9;object-fit:cover;object-position:25% 70%;','cover crop uses the selected frame and focal point');
-console.log('Visual Builder duplicate-container, inline-edit and image-presentation tests passed.');
+const order=[{id:'one'},{id:'two'},{id:'three'}];
+const movedBefore=moveSection(order,'three','one','before');
+assert.deepEqual(movedBefore.map(item=>item.id),['three','one','two'],'drag move places a container before its target');
+const movedAfter=moveSection(movedBefore,'three','two','after');
+assert.deepEqual(movedAfter.map(item=>item.id),['one','two','three'],'drag move places a container after its target');
+assert.deepEqual(order.map(item=>item.id),['one','two','three'],'reordering never mutates the original section array');
+assert.equal(moveSection(order,'one','one','before'),order,'moving a container onto itself is a no-op');
+assert.equal(moveSection(order,'missing','two','after'),order,'unknown source IDs are rejected without mutation');
+assert.equal(moveSection(order,'one','missing','after'),order,'unknown target IDs are rejected without mutation');
+
+const desktopResize=resizeSection(source,{width:140,height:900},'desktop');
+assert.equal(desktopResize.props.width,100,'desktop width is capped at 100 percent');
+assert.equal(desktopResize.props.min_height,800,'desktop height is capped at 800 pixels');
+assert.deepEqual(source,original,'resizing never mutates the source section');
+const mobileResize=resizeSection(source,{width:72},'mobile');
+assert.equal(mobileResize.props.width,undefined,'mobile resizing does not alter desktop width');
+assert.equal(mobileResize.props.mobile.width,72,'mobile width is stored in the mobile override');
+assert.equal(mobileResize.props.mobile.min_height,0,'width-only resizing leaves the inherited mobile minimum height unchanged');
+assert.equal(mobileResize.props.mobile.padding,12,'existing mobile padding is preserved');
+assert.equal(mobileResize.props.mobile.gap,16,'missing mobile values inherit the desktop layout when a resize first creates overrides');
+assert.equal(mobileResize.props.mobile.align,'center','existing mobile alignment is preserved');
+const mobileHeightResize=resizeSection(source,{height:260},'mobile');
+assert.equal(mobileHeightResize.props.mobile.min_height,260,'mobile height is stored in the mobile override');
+assert.equal(mobileHeightResize.props.mobile.width,90,'height-only resizing preserves the mobile width');
+assert.equal(resizeSection(source,{width:-10,height:-50},'desktop').props.width,25,'minimum width is enforced');
+assert.equal(resizeSection(source,{width:50,height:20},'desktop').props.min_height,20,'minimum height remains compatible with the v1 validator range');
+assert.throws(()=>resizeSection(null,{width:50},'desktop'),TypeError,'invalid sections cannot be resized');
+
+console.log('Visual Builder duplicate, move, resize, inline-edit and image-presentation tests passed.');
