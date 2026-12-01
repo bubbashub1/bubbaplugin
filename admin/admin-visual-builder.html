@@ -15,7 +15,7 @@
 <a class="button button-soft" href="/account.html">My account</a>
 </header>
 <main class="bhvb-shell">
-<div class="bhvb-heading"><div><a href="/admin.html">← Admin dashboard</a><span class="eyebrow">Website management</span><h1>Visual Builder</h1><p>Choose a published page, prepare a simplified structured draft, then click to select or double-click supported text to edit in place. Saving keeps changes private; publishing is not available.</p></div><span class="bhvb-status" id="builderStatus" role="status">Checking admin access…</span></div>
+<div class="bhvb-heading"><div><a href="/admin.html">← Admin dashboard</a><span class="eyebrow">Website management</span><h1>Visual Builder</h1><p>Choose a published page, prepare a simplified structured draft, then select containers to resize with edge handles or drag the grip to reorder. Use the inspector sliders and Move up / Move down buttons for keyboard-accessible controls. Changes remain private; publishing is not available.</p></div><span class="bhvb-status" id="builderStatus" role="status">Checking admin access…</span></div>
 <section class="bhvb-toolbar" aria-label="Builder toolbar">
 <label class="bhvb-page-picker">Page<select id="builderPage" disabled><option value="">Loading pages…</option></select></label>
 <div class="bhvb-device-switch" role="group" aria-label="Preview size">
@@ -78,7 +78,7 @@
 <p class="bhvb-edit-help">These settings only apply at 600px viewport width or narrower. Desktop settings remain unchanged.</p>
 </div>
 <div class="bhvb-container-actions"><button type="button" id="moveContainerUp">Move up</button><button type="button" id="moveContainerDown">Move down</button><button type="button" id="duplicateContainer" disabled>Duplicate container</button><button type="button" id="deleteContainer">Delete container</button></div>
-<p class="bhvb-edit-help">Each container has independent layout and style settings. Changes remain in this private draft.</p>
+<p class="bhvb-edit-help" id="resizeKeyboardHelp">Drag the grip to reorder containers. Drag the right or bottom edge to resize; the corner changes both. Use Width and Minimum height sliders, plus Move up / Move down, as keyboard alternatives. In Mobile preview, resizing writes to mobile-only overrides and leaves desktop settings unchanged. All changes remain in this private draft.</p>
 </div>
 </section>
 <section class="bhvb-layers-panel" id="layersPanel" role="tabpanel" aria-labelledby="layersTab" hidden><p class="bhvb-layers-empty">Choose a page to see its editable elements.</p><div id="builderLayers" class="bhvb-layer-list"></div></section>
