@@ -20,6 +20,13 @@ function moveSection(sections,sourceId,targetId,position='before'){
  next.splice(adjustedTarget+(position==='after'?1:0),0,moving);
  return next.every((section,index)=>section===sections[index])?sections:next;
 }
+function moveSectionByOffset(sections,sourceId,offset){
+ if(!Array.isArray(sections)||!Number.isInteger(offset)||Math.abs(offset)!==1)return sections;
+ const index=sections.findIndex(section=>section&&section.id===sourceId);
+ const target=sections[index+offset];
+ if(index<0||!target)return sections;
+ return moveSection(sections,sourceId,target.id,offset<0?'before':'after');
+}
 function resizeSection(source,size,device='desktop'){
  if(!source||source.type!=='section'||!source.props||typeof source.props!=='object'||!size||typeof size!=='object')throw new TypeError('A valid section and size object are required.');
  const clamp=(value,min,max,fallback)=>{const number=Number(value);return Number.isFinite(number)?Math.max(min,Math.min(max,Math.round(number))):fallback;};
@@ -47,6 +54,16 @@ function resizeSection(source,size,device='desktop'){
   if(Object.prototype.hasOwnProperty.call(size,'height'))props.min_height=height;
  }
  return {...source,props};
+}
+function resizeSectionByKeyboard(source,axis,key,device='desktop',accelerated=false){
+ if(!source||source.type!=='section'||!source.props||!['width','height','both'].includes(axis))return source;
+ const props=source.props,mobile=device==='mobile'&&props.mobile&&typeof props.mobile==='object'&&!Array.isArray(props.mobile)?props.mobile:{};
+ const width=Number.isInteger(mobile.width)?mobile.width:(Number.isInteger(props.width)?props.width:100);
+ const height=Number.isInteger(mobile.min_height)?mobile.min_height:(Number.isInteger(props.min_height)?props.min_height:0);
+ const size={},widthStep=accelerated?20:5,heightStep=accelerated?80:20;
+ if((axis==='width'||axis==='both')&&(key==='ArrowLeft'||key==='ArrowRight'))size.width=width+(key==='ArrowRight'?widthStep:-widthStep);
+ if((axis==='height'||axis==='both')&&(key==='ArrowUp'||key==='ArrowDown'))size.height=height+(key==='ArrowDown'?heightStep:-heightStep);
+ return Object.keys(size).length?resizeSection(source,size,device):source;
 }
 function createHistory(limit=50){
  const max=Number.isInteger(limit)?Math.max(1,Math.min(100,limit)):50;
@@ -120,7 +137,7 @@ function commitInlineText(block,value){
  block.props.text=text;
  return {ok:true,changed,text};
 }
-const api=Object.freeze({duplicateSection,moveSection,resizeSection,createHistory,canInlineEdit,normaliseInlineText,commitInlineText,normaliseImagePresentation,imagePresentationStyle});
+const api=Object.freeze({duplicateSection,moveSection,moveSectionByOffset,resizeSection,resizeSectionByKeyboard,createHistory,canInlineEdit,normaliseInlineText,commitInlineText,normaliseImagePresentation,imagePresentationStyle});
 if(typeof window!=='undefined')window.BHVisualBuilderDocumentActions=api;
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })();

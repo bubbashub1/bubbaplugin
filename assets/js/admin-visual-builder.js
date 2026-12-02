@@ -101,14 +101,14 @@ function syncCanvasControls(doc,sectionNode){
  if(previewMode!=='draft'||!sectionNode||!currentSection)return;
  sectionNode.style.position='relative';
  const overlay=doc.createElement('div');overlay.className='bhvb-canvas-controls';overlay.setAttribute('data-bh-builder-control','true');
- const makeButton=(className,label,text,attribute,value)=>{
-  const button=doc.createElement('button');button.type='button';button.className=className;button.textContent=text;button.setAttribute('aria-label',label);button.setAttribute('title',label);button.setAttribute('data-bh-builder-control','true');button.setAttribute(attribute,value);return button;
+ const makeButton=(className,label,text,attribute,value,shortcuts)=>{
+  const button=doc.createElement('button');button.type='button';button.className=className;button.textContent=text;button.setAttribute('aria-label',label);button.setAttribute('title',label);button.setAttribute('data-bh-builder-control','true');button.setAttribute(attribute,value);if(shortcuts)button.setAttribute('aria-keyshortcuts',shortcuts);return button;
  };
  overlay.append(
-  makeButton('bhvb-drag-grip','Drag to move this container','⠿','data-bh-drag-handle','true'),
-  makeButton('bhvb-resize-width','Drag to resize container width','↔','data-bh-resize','width'),
-  makeButton('bhvb-resize-height','Drag to resize container height','↕','data-bh-resize','height'),
-  makeButton('bhvb-resize-corner','Drag to resize width and height','◢','data-bh-resize','both')
+  makeButton('bhvb-drag-grip','Move container · Up/Down arrows','⠿','data-bh-drag-handle','true','ArrowUp ArrowDown'),
+  makeButton('bhvb-resize-width','Resize width · Left/Right arrows','↔','data-bh-resize','width','ArrowLeft ArrowRight'),
+  makeButton('bhvb-resize-height','Resize height · Up/Down arrows','↕','data-bh-resize','height','ArrowUp ArrowDown'),
+  makeButton('bhvb-resize-corner','Resize width and height · Arrow keys','◢','data-bh-resize','both','ArrowLeft ArrowRight ArrowUp ArrowDown')
  );
  sectionNode.append(overlay);
 }
@@ -208,6 +208,43 @@ function handleCanvasPointerEnd(event,doc,cancelled){
   draftStatus(gesture.changed?'Container resized in the private draft. Save draft to keep the new size.':'No size change was made.');
  }else if(selected)selectNode(selected);
  updateHistoryControls();
+}
+function handleCanvasKeyboard(event,doc){
+ if(previewMode!=='draft'||!draft||event.altKey||event.ctrlKey||event.metaKey||event.isComposing)return;
+ const control=event.target?.closest?.('button[data-bh-resize],button[data-bh-drag-handle]');
+ if(!control||!doc.contains(control))return;
+ const sectionNode=control.closest('section[data-bh-section-id]'),sectionId=sectionNode?.dataset.bhSectionId;
+ if(!sectionNode||!sectionId||!findSection(sectionId))return;
+ const actions=window.BHVisualBuilderDocumentActions;
+ if(control.hasAttribute('data-bh-drag-handle')){
+  const offset=event.key==='ArrowUp'?-1:event.key==='ArrowDown'?1:0;
+  if(!offset)return;
+  event.preventDefault();event.stopPropagation();
+  const next=actions?.moveSectionByOffset?.(draft.sections,sectionId,offset);
+  if(!Array.isArray(next)||next===draft.sections){draftStatus(offset<0?'Container is already at the top.':'Container is already at the bottom.');return;}
+  checkpointDraft();draft.sections=next;reorderCanvasDom(doc,next);buildLayers(doc);
+  const selected=canvasSectionNode(doc,sectionId);
+  if(selected){selectNode(selected);selected.querySelector('[data-bh-drag-handle]')?.focus();}
+  draftStatus('Container moved with the keyboard in the private draft. Save draft to keep this order.');
+  return;
+ }
+ const axis=control.getAttribute('data-bh-resize')||'',section=findSection(sectionId);
+ if(!section||!actions?.resizeSectionByKeyboard)return;
+ const updated=actions.resizeSectionByKeyboard(section,axis,event.key,device,event.shiftKey);
+ if(updated===section)return;
+ event.preventDefault();event.stopPropagation();
+ if(JSON.stringify(updated.props)===JSON.stringify(section.props)){
+  draftStatus('Container size is already at the allowed limit.');
+  return;
+ }
+ const index=draft.sections.findIndex(item=>item.id===sectionId);
+ if(index<0)return;
+ checkpointDraft();draft.sections[index]=updated;currentSection=updated;
+ if(device==='mobile')updateMobilePreviewStyle();
+ else{sectionNode.style.width=updated.props.width+'%';sectionNode.style.minHeight=updated.props.min_height+'px';}
+ syncResizeInspector(updated,device);
+ draftHasValidationError=false;$('saveDraft').disabled=false;updateHistoryControls();
+ draftStatus('Container resized with the keyboard in the private draft. Save draft to keep the new size.');
 }
 function selectNode(node){
  if(!node)return;
@@ -309,6 +346,7 @@ function attachCanvas(){
   const style=doc.createElement('style');style.textContent='.bhvb-selected-preview{outline:3px solid #0f8b83!important;outline-offset:2px!important;cursor:pointer!important}[data-bh-inline-editable="true"]{cursor:text!important}.bhvb-inline-editing{outline:3px solid #0f8b83!important;outline-offset:3px!important;cursor:text!important;white-space:pre-wrap!important;min-width:1em}.bhvb-canvas-controls{position:absolute;inset:0;z-index:1000;pointer-events:none}.bhvb-canvas-controls button{position:absolute;display:grid;place-items:center;box-sizing:border-box;min-width:0;min-height:0;padding:0;border:2px solid #fff;border-radius:7px;background:#0f8b83;color:#fff;font:700 14px/1 sans-serif;box-shadow:0 1px 5px #123b2b55;pointer-events:auto;touch-action:none;user-select:none;-webkit-user-select:none;cursor:pointer}.bhvb-canvas-controls button:focus-visible{outline:3px solid #1c2930;outline-offset:3px}.bhvb-drag-grip{top:-13px;left:12px;width:34px;height:25px;cursor:grab!important}.bhvb-drag-grip:active,.bhvb-gesture-active.bhvb-drag-grip{cursor:grabbing!important}.bhvb-resize-width{right:-8px;top:50%;width:17px;height:44px;transform:translateY(-50%);cursor:ew-resize!important}.bhvb-resize-height{bottom:-8px;left:50%;width:44px;height:17px;transform:translateX(-50%);cursor:ns-resize!important}.bhvb-resize-corner{right:-8px;bottom:-8px;width:21px;height:21px;cursor:nwse-resize!important}.bhvb-container-dragging{opacity:.72;outline:2px dashed #0f8b83!important}.bhvb-drop-before{box-shadow:0 -5px 0 #0f8b83}.bhvb-drop-after{box-shadow:0 5px 0 #0f8b83}';doc.head.appendChild(style);
   buildLayers(doc);
   doc.addEventListener('keydown',handleHistoryShortcut,true);
+  doc.addEventListener('keydown',event=>handleCanvasKeyboard(event,doc),true);
   doc.addEventListener('pointerdown',event=>handleCanvasPointerDown(event,doc),true);
   doc.addEventListener('pointermove',event=>handleCanvasPointerMove(event,doc),true);
   doc.addEventListener('pointerup',event=>handleCanvasPointerEnd(event,doc,false),true);

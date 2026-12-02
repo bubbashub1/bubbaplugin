@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {duplicateSection,moveSection,resizeSection,canInlineEdit,normaliseInlineText,commitInlineText,normaliseImagePresentation,imagePresentationStyle}=require('../assets/js/visual-builder-document-actions.js');
+const {duplicateSection,moveSection,moveSectionByOffset,resizeSection,resizeSectionByKeyboard,canInlineEdit,normaliseInlineText,commitInlineText,normaliseImagePresentation,imagePresentationStyle}=require('../assets/js/visual-builder-document-actions.js');
 const source={id:'container-1',type:'section',props:{background:'#f4f8f7',padding:24,mobile:{width:90,padding:12,align:'center'}},children:[{id:'heading-1',type:'heading',props:{text:'Hello',level:2}},{id:'button-1',type:'button',props:{text:'Go',href:'/directory.html'}}]};
 const original=JSON.parse(JSON.stringify(source));
 let counter=0;
@@ -46,6 +46,12 @@ assert.deepEqual(order.map(item=>item.id),['one','two','three'],'reordering neve
 assert.equal(moveSection(order,'one','one','before'),order,'moving a container onto itself is a no-op');
 assert.equal(moveSection(order,'missing','two','after'),order,'unknown source IDs are rejected without mutation');
 assert.equal(moveSection(order,'one','missing','after'),order,'unknown target IDs are rejected without mutation');
+assert.deepEqual(moveSectionByOffset(order,'three',-1).map(item=>item.id),['one','three','two'],'keyboard move up places a container one position earlier');
+assert.deepEqual(moveSectionByOffset(order,'one',1).map(item=>item.id),['two','one','three'],'keyboard move down places a container one position later');
+assert.equal(moveSectionByOffset(order,'one',-1),order,'keyboard move up is a no-op at the first position');
+assert.equal(moveSectionByOffset(order,'three',1),order,'keyboard move down is a no-op at the last position');
+assert.equal(moveSectionByOffset(order,'missing',1),order,'keyboard move ignores unknown containers');
+assert.equal(moveSectionByOffset(order,'one',2),order,'keyboard move accepts only a one-position step');
 
 const desktopResize=resizeSection(source,{width:140,height:900},'desktop');
 assert.equal(desktopResize.props.width,100,'desktop width is capped at 100 percent');
@@ -64,5 +70,16 @@ assert.equal(mobileHeightResize.props.mobile.width,90,'height-only resizing pres
 assert.equal(resizeSection(source,{width:-10,height:-50},'desktop').props.width,25,'minimum width is enforced');
 assert.equal(resizeSection(source,{width:50,height:20},'desktop').props.min_height,20,'minimum height remains compatible with the v1 validator range');
 assert.throws(()=>resizeSection(null,{width:50},'desktop'),TypeError,'invalid sections cannot be resized');
+const keyboardSection={id:'keyboard',type:'section',props:{width:60,min_height:100,mobile:{width:80,min_height:140,padding:12}},children:[]};
+assert.equal(resizeSectionByKeyboard(keyboardSection,'width','ArrowRight').props.width,65,'keyboard width increases by five percentage points');
+assert.equal(resizeSectionByKeyboard(keyboardSection,'width','ArrowLeft', 'desktop',true).props.width,40,'Shift applies a larger twenty-point width step');
+assert.equal(resizeSectionByKeyboard(keyboardSection,'height','ArrowDown').props.min_height,120,'keyboard height increases by twenty pixels');
+assert.equal(resizeSectionByKeyboard(keyboardSection,'both','ArrowUp').props.min_height,80,'corner handle keyboard arrows resize the vertical axis');
+const keyboardMobile=resizeSectionByKeyboard(keyboardSection,'width','ArrowRight','mobile');
+assert.equal(keyboardMobile.props.width,60,'mobile keyboard resizing preserves the desktop width');
+assert.equal(keyboardMobile.props.mobile.width,85,'mobile keyboard resizing changes only the mobile width');
+assert.equal(keyboardMobile.props.mobile.padding,12,'mobile keyboard resizing preserves other mobile settings');
+assert.equal(resizeSectionByKeyboard(keyboardSection,'width','ArrowUp'),keyboardSection,'irrelevant arrow keys do not resize a width-only handle');
+assert.equal(resizeSectionByKeyboard(keyboardSection,'width','ArrowRight', 'desktop',true).props.width,80,'accelerated resize uses the larger step without exceeding the limit');
 
-console.log('Visual Builder duplicate, move, resize, inline-edit and image-presentation tests passed.');
+console.log('Visual Builder duplicate, move, resize, keyboard controls, inline-edit and image-presentation tests passed.');
