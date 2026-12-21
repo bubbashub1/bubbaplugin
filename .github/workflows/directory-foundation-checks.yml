@@ -1,0 +1,34 @@
+name: Directory foundation checks
+
+on:
+  push:
+    branches:
+      - feature/events-directory-foundation
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check Events view JavaScript syntax
+        run: node --check assets/js/directory-events.js
+      - name: Verify safe Events placeholder and directory links
+        shell: bash
+        run: |
+          set -euo pipefail
+          ! grep -Fq '/api/activities.php?post_type=events' assets/js/directory-events.js
+          grep -Fq 'The dedicated Events Directory is being prepared.' assets/js/directory-events.js
+          grep -Fq 'href="childcare-schools.html"' childcare-schools.html
+          ! grep -Fq 'childcare and schools.html' childcare-schools.html
+          grep -Fq 'The dedicated Events Directory is being developed' events.html
