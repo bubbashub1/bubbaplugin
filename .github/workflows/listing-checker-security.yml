@@ -25,6 +25,12 @@ jobs:
         with:
           php-version: '8.2'
           coverage: none
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check Listing editor JavaScript syntax
+        run: node --check assets/js/admin-new-listing.js
       - name: Lint Listing Checker PHP
         run: |
           set -eu
@@ -65,6 +71,8 @@ jobs:
           grep -q "next_check_at=DATE_ADD(NOW(), INTERVAL" api/listing-checker-health-cron.php
           grep -q "Refresh an existing matching finding" api/listing-checker-health-cron.php
           grep -q "health_manual_target_id" api/admin-listing-checker-run-one.php
+          grep -q "AS is_due" api/admin-listing-checker-run-one.php
+          grep -q "data.queue?.is_due" assets/js/admin-new-listing.js
           grep -q "health_manual_target_id" api/listing-checker-health-cron.php
           grep -q "Manual health check target missing" api/listing-checker-health-cron.php
           grep -Fq "clear->execute(['health_run_now'])" api/listing-checker-health-cron.php
