@@ -1,6 +1,6 @@
 # Listing Monitor — controlled staging validation
 
-**Status:** an earlier version of this branch was deployed to staging. The database-reuse refactor is now on the feature branch and must pass CI and be redeployed to staging before browser validation. Migrations remain unapplied.
+**Status:** an earlier version of this branch was deployed to staging. The current database-reuse refactor is on `feature/shared-listing-monitor`; its latest PHP lint, security, offline-rule, disposable MySQL integration and admin API integration checks passed on commit `48644f0b5e1b8693bc9c7cb753d2eee32f7bd506`. The current refactor still needs a fresh staging deployment and browser validation. Migrations remain unapplied.
 
 ## Safety boundaries
 
@@ -16,9 +16,7 @@
 ## Before deployment
 
 - [ ] Confirm the feature branch and draft PR are still the intended source.
-- [x] PHP lint, security guards and offline rule tests passed on `e5bf854ab2dcd856dbf8e43332a4df93e4e6f9c3`.
-- [x] Disposable MySQL 8.0 integration tests passed 15/15.
-- [x] Admin API HTTP integration tests passed 14/14.
+- [x] Latest PHP lint, security guards, offline website-rule tests, disposable MySQL integration tests and admin API integration tests passed on `48644f0b5e1b8693bc9c7cb753d2eee32f7bd506` (GitHub Actions runs `50829469703` and `50829469861`).
 - [ ] Redeploy this exact feature-branch commit to staging before browser validation.
 - [ ] Confirm a fresh staging backup exists and can be restored.
 - [ ] Confirm the staging environment's private DB configuration resolves to the staging DB, not the live DB.
@@ -27,7 +25,7 @@
 
 ## Deployment steps (staging-only approval already given)
 
-1. Deploy the feature branch to staging using the normal staging deployment workflow.
+1. In GitHub Actions, open **Deploy Bubba Hub Staging**, choose **Run workflow**, and select `feature/shared-listing-monitor` as the branch. Confirm the workflow run is deploying that exact branch/commit before proceeding. The workflow uploads to `staging_html` and checks that it is not the live `public_html` directory.
 2. Apply only the two revised, additive migrations to the confirmed staging database:
    - `database/migrations/20261121_create_listing_monitor_drafts.sql`
    - `database/migrations/20261122_create_listing_monitor_website_checks.sql`
