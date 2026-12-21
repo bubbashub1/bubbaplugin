@@ -5,6 +5,7 @@ on:
     branches:
       - feature/listing-health-checker
       - feature/listing-checker-structured-search
+      - feature/individual-listing-health-check
   pull_request:
     branches:
       - main
