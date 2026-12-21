@@ -1007,6 +1007,7 @@ if(savedSessions.length!==body.sessions.length||unmatched.length){
 }).join('; ');
  status.textContent='⚠ Timetable saved: '+body.sessions.length+' submitted / '+savedSessions.length+' returned. '+unmatched.length+' row(s) differ in class name, venue, date or time.'+(example?' Examples: '+example:'')+' Reload the editor before making further changes.';
  status.classList.add('is-error');
+ return;
 }else{
  status.textContent='✓ Timetable verified: '+savedSessions.length+' sessions match the editor, including class names, venues, dates and times.';
  status.classList.remove('is-error');
