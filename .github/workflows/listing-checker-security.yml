@@ -29,6 +29,7 @@ jobs:
           set -eu
           for file in \
             api/admin-listing-checker-settings.php \
+            api/admin-listing-checker-run-one.php \
             api/admin-listing-health.php \
             api/admin-listing-review.php \
             api/listing-checker-health-cron.php \
@@ -42,6 +43,10 @@ jobs:
         run: |
           set -euo pipefail
           grep -q "bh_admin_authenticated" api/admin-listing-checker-settings.php
+          grep -q "bh_admin_authenticated" api/admin-listing-checker-run-one.php
+          grep -q "hash_equals" api/admin-listing-checker-run-one.php
+          grep -q "HTTP_ORIGIN" api/admin-listing-checker-run-one.php
+          grep -q "CONTENT_LENGTH" api/admin-listing-checker-run-one.php
           grep -q "hash_equals" api/admin-listing-checker-settings.php
           grep -q "HTTP_ORIGIN" api/admin-listing-checker-settings.php
           grep -q "CONTENT_LENGTH" api/admin-listing-checker-settings.php
@@ -58,6 +63,9 @@ jobs:
           grep -q "2097152" api/listing-checker-discovery-cron.php
           grep -q "next_check_at=DATE_ADD(NOW(), INTERVAL" api/listing-checker-health-cron.php
           grep -q "Refresh an existing matching finding" api/listing-checker-health-cron.php
+          grep -q "health_manual_target_id" api/admin-listing-checker-run-one.php
+          grep -q "health_manual_target_id" api/listing-checker-health-cron.php
+          grep -q "Manual health check target missing; refusing to run a batch." api/listing-checker-health-cron.php
           grep -q "stale_listing" api/listing-checker-health-cron.php
           grep -q "health_enabled','0'" database/listing-checker-schema.sql
           grep -q "discovery_enabled','0'" database/listing-checker-schema.sql
