@@ -66,7 +66,8 @@ jobs:
           grep -q "Refresh an existing matching finding" api/listing-checker-health-cron.php
           grep -q "health_manual_target_id" api/admin-listing-checker-run-one.php
           grep -q "health_manual_target_id" api/listing-checker-health-cron.php
-          grep -q "Manual health check target missing; refusing to run a batch." api/listing-checker-health-cron.php
+          grep -q "Manual health check target missing" api/listing-checker-health-cron.php
+          grep -q "clear->execute(\'health_run_now\')" api/listing-checker-health-cron.php
           grep -q "target_id=? AND status IN('pending','failed')" api/listing-checker-health-cron.php
           grep -q "ORDER BY id LIMIT 1" api/listing-checker-health-cron.php
           grep -q "stale_listing" api/listing-checker-health-cron.php
