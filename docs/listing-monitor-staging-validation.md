@@ -56,6 +56,7 @@
 - [ ] Rejected CSRF and cross-origin requests do not create drafts or update listings.
 - [ ] A website finding cannot be mistaken for proof that the business has closed.
 - [ ] Existing admin pages, listing review, venues and timetable editor still work.
+- [ ] If a timetable save returns mismatched sessions, the editor remains open and keeps the warning visible; a verified successful save returns to Activities & Listings.
 
 ## Post-test checks
 
