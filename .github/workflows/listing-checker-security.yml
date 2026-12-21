@@ -5,6 +5,7 @@ on:
     branches:
       - feature/listing-health-checker
       - feature/listing-checker-structured-search
+      - feature/individual-listing-health-check
   pull_request:
     branches:
       - main
@@ -24,11 +25,18 @@ jobs:
         with:
           php-version: '8.2'
           coverage: none
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check Listing editor JavaScript syntax
+        run: node --check assets/js/admin-new-listing.js
       - name: Lint Listing Checker PHP
         run: |
           set -eu
           for file in \
             api/admin-listing-checker-settings.php \
+            api/admin-listing-checker-run-one.php \
             api/admin-listing-health.php \
             api/admin-listing-review.php \
             api/listing-checker-health-cron.php \
@@ -42,6 +50,10 @@ jobs:
         run: |
           set -euo pipefail
           grep -q "bh_admin_authenticated" api/admin-listing-checker-settings.php
+          grep -q "bh_admin_authenticated" api/admin-listing-checker-run-one.php
+          grep -q "hash_equals" api/admin-listing-checker-run-one.php
+          grep -q "HTTP_ORIGIN" api/admin-listing-checker-run-one.php
+          grep -q "CONTENT_LENGTH" api/admin-listing-checker-run-one.php
           grep -q "hash_equals" api/admin-listing-checker-settings.php
           grep -q "HTTP_ORIGIN" api/admin-listing-checker-settings.php
           grep -q "CONTENT_LENGTH" api/admin-listing-checker-settings.php
@@ -58,6 +70,14 @@ jobs:
           grep -q "2097152" api/listing-checker-discovery-cron.php
           grep -q "next_check_at=DATE_ADD(NOW(), INTERVAL" api/listing-checker-health-cron.php
           grep -q "Refresh an existing matching finding" api/listing-checker-health-cron.php
+          grep -q "health_manual_target_id" api/admin-listing-checker-run-one.php
+          grep -q "AS is_due" api/admin-listing-checker-run-one.php
+          grep -q "data.queue?.is_due" assets/js/admin-new-listing.js
+          grep -q "health_manual_target_id" api/listing-checker-health-cron.php
+          grep -q "Manual health check target missing" api/listing-checker-health-cron.php
+          grep -Fq "clear->execute(['health_run_now'])" api/listing-checker-health-cron.php
+          grep -q "target_id=? AND status IN('pending','failed')" api/listing-checker-health-cron.php
+          grep -q "ORDER BY id LIMIT 1" api/listing-checker-health-cron.php
           grep -q "stale_listing" api/listing-checker-health-cron.php
           grep -q "health_enabled','0'" database/listing-checker-schema.sql
           grep -q "discovery_enabled','0'" database/listing-checker-schema.sql
