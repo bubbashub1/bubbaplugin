@@ -15,6 +15,8 @@ $settings=[];foreach($db->query('SELECT setting_key,setting_value FROM bh_listin
 $get=static fn($k,$d='')=>(string)($settings[$k]??$d);
 $manualRun=$get('health_run_now','0')==='1';
 $manualTargetId=max(0,(int)$get('health_manual_target_id','0'));
+// Fail closed: a manual run without a specific target must never fall through to a batch.
+if($manualRun&&$manualTargetId<1){fwrite(STDERR,"Manual health check target missing; refusing to run a batch.\n");exit(2);}
 if($get('health_enabled','0')!=='1'&&!$manualRun){echo "Health checks disabled\n";exit;}
 if($get('health_paused','0')==='1'&&!$manualRun){echo "Health checks paused\n";exit;}
 $tz=new DateTimeZone($get('timezone','Europe/London'));$now=new DateTimeImmutable('now',$tz);
