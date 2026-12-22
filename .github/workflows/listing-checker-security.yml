@@ -6,9 +6,11 @@ on:
       - feature/listing-health-checker
       - feature/listing-checker-structured-search
       - feature/shared-listing-monitor
+      - fix/listing-monitor-reliability
   pull_request:
     branches:
       - main
+      - feature/listing-monitor-research-and-content
   workflow_dispatch:
 
 permissions:
