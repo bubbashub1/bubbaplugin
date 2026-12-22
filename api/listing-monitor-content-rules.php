@@ -91,12 +91,11 @@ function bh_lmc_extract_page_fields(string $html, string $pageUrl): array {
             continue;
         }
         $absolute = bh_lmc_absolute_url($href, $pageUrl);
-        $result['debug_links'][] = ['href'=>$href,'label'=>$label,'absolute'=>$absolute];
         if ($absolute === null) continue;
         $host = strtolower((string)(parse_url($absolute, PHP_URL_HOST) ?: ''));
         if (preg_match('/(^|\\.)facebook\\.com$/', $host)) $found['facebook_url'][$absolute] = 'Facebook link: ' . $absolute;
         if (preg_match('/(^|\\.)instagram\\.com$/', $host)) $found['instagram_url'][$absolute] = 'Instagram link: ' . $absolute;
-        if (stripos($label . ' ' . $href, 'book') !== false || preg_match('/timetable|schedule|reserve|classes/i', $label . ' ' . $href)) $found['booking_url'][$absolute] = 'Booking/timetable link: ' . ($label !== '' ? $label . ' — ' : '') . $absolute;
+        if (str_contains(strtolower($label . ' ' . $href), 'book') || preg_match('/timetable|schedule|reserve|classes/i', $label . ' ' . $href)) $found['booking_url'][$absolute] = 'Booking/timetable link: ' . ($label !== '' ? $label . ' — ' : '') . $absolute;
     }
 
     foreach ($found as $field => $values) {
