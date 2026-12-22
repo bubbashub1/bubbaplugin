@@ -47,6 +47,8 @@ jobs:
         run: |
           php tests/listing-monitor-content-rules.php
           php tests/listing-monitor-research-rules.php
+      - name: Check Listing Monitor admin JavaScript syntax
+        run: node tests/listing-monitor-admin-ui-syntax.js
 
   mysql-integration:
     runs-on: ubuntu-latest
