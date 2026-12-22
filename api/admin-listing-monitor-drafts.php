@@ -112,7 +112,11 @@ try {
   $snapshot[$field]=$activity[$field];$proposed[$field]=$text;
  }
  $candidate=json_decode((string)$finding['candidate_json'],true)?:[];
- $evidence=trim((string)($candidate['snippet']??$candidate['evidence_note']??''));
+ $evidencePayload=[];
+ foreach(['snippet','evidence_note','evidence_by_field','research_query','source_title','provider','source_kind','checked_url','checked_at','outcome','http_status'] as $evidenceKey){
+  if(array_key_exists($evidenceKey,$candidate))$evidencePayload[$evidenceKey]=$candidate[$evidenceKey];
+ }
+ $evidence=$evidencePayload?json_encode($evidencePayload,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE):trim((string)($candidate['snippet']??$candidate['evidence_note']??''));
  $encodedSnapshot=json_encode($snapshot,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
  $encodedChanges=json_encode($proposed,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
  $q=$db->prepare("SELECT id FROM bh_listing_monitor_drafts WHERE finding_id=? AND status='draft' ORDER BY id DESC LIMIT 1");$q->execute([$findingId]);$draftId=(int)($q->fetchColumn()?:0);
