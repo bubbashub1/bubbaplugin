@@ -26,7 +26,8 @@ function bh_lmc_absolute_url(string $href, string $pageUrl): ?string {
     if (str_starts_with($href, '//')) return strtolower((string)$base['scheme']) . ':' . $href;
     if (str_starts_with($href, '#')) return null;
     if (str_starts_with($href, '?')) return $origin . (string)($base['path'] ?? '/') . $href;
-    $path = str_starts_with($href, '/') ? $href : rtrim(dirname((string)($base['path'] ?? '/')), '/') . '/' . $href;
+    if (str_starts_with($href, '/')) return $origin . $href;
+    $path = rtrim(dirname((string)($base['path'] ?? '/')), '/') . '/' . $href;
     $parts = parse_url($path);
     if ($parts === false) return null;
     $segments = [];
