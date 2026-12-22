@@ -88,9 +88,9 @@ jobs:
           grep -q "original_snapshot" api/admin-listing-monitor-drafts.php
           grep -q "PHP_SAPI !== 'cli'" api/listing-monitor-website-cron.php
           grep -q "GET_LOCK" api/listing-monitor-website-cron.php
-          grep -q "CURLOPT_SSL_VERIFYPEER=>true" api/listing-monitor-website-cron.php
-          grep -q "CURLOPT_RESOLVE" api/listing-monitor-website-cron.php
-          grep -q "bodyTooLarge" api/listing-monitor-website-cron.php
+          grep -q "CURLOPT_SSL_VERIFYPEER=>true" api/listing-monitor-http.php
+          grep -q "CURLOPT_RESOLVE" api/listing-monitor-http.php
+          grep -q "bodyTooLarge" api/listing-monitor-http.php
           grep -q "unable_to_verify" api/listing-monitor-website-cron.php
           grep -q "possible_closure" api/listing-monitor-website-cron.php
           grep -q "closure_indicated" api/listing-monitor-website-cron.php
