@@ -29,7 +29,7 @@ try {
     foreach (['id','title'] as $column) if (!in_array($column,$columns,true)) throw new RuntimeException('Required activity field is unavailable: '.$column);
 
     $fieldMap = [
-        'missing_telephone'=>['phone','telephone number'],
+        'missing_telephone'=>['contact_phone','telephone number'],
         'missing_email'=>['contact_email','email address'],
         'missing_website'=>['website','official website'],
         'missing_facebook'=>['facebook_url','official Facebook page'],
@@ -49,7 +49,8 @@ try {
             ORDER BY f.checked_at ASC,f.id ASC LIMIT {$batch}";
     $items = $db->query($sql)->fetchAll(PDO::FETCH_ASSOC);
     $history = $db->prepare('INSERT INTO bh_listing_monitor_research_history(activity_id,finding_id,field_name,search_query,outcome,suggested_value,source_url,evidence) VALUES(?,?,?,?,?,?,?,?)');
-    $existingSuggestion = $db->prepare("SELECT id FROM bh_listing_check_findings WHERE check_type='health' AND activity_id=? AND finding_type='web_research_suggestion' AND candidate_json=? LIMIT 1");
+    $existingSuggestion = $db->prepare("SELECT id,candidate_json,source_url FROM bh_listing_check_findings WHERE check_type='health' AND activity_id=? AND finding_type='web_research_suggestion' AND review_status IN ('new','follow_up') ORDER BY id DESC LIMIT 50");
+    $refreshSuggestion = $db->prepare("UPDATE bh_listing_check_findings SET candidate_json=?,confidence=?,source_url=?,checked_at=NOW() WHERE id=?");
     $insertSuggestion = $db->prepare("INSERT INTO bh_listing_check_findings(check_type,activity_id,term_id,candidate_json,finding_type,confidence,source_url,checked_at,review_status) VALUES('health',?,NULL,?,'web_research_suggestion',?,?,NOW(),'new')");
     $researchFields = array_values(array_unique(array_column($fieldMap,0)));
     $researchFields = array_values(array_filter($researchFields,static fn($field)=>in_array($field,$columns,true)));
@@ -126,8 +127,19 @@ try {
                     'provider'=>'Bing RSS','source_kind'=>'search_result','checked_at'=>gmdate('c')
                 ];
                 $json=json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);
-                $existingSuggestion->execute([$activityId,$json]);
-                if(!$existingSuggestion->fetchColumn()){$insertSuggestion->execute([$activityId,$json,45,$chosen['url']]);$counts['suggestions']++;}
+                $existingSuggestion->execute([$activityId]);
+                $existingId=0;
+                foreach($existingSuggestion->fetchAll(PDO::FETCH_ASSOC) as $existingRow){
+                    $saved=json_decode((string)$existingRow['candidate_json'],true);
+                    if(is_array($saved)
+                        && (string)($saved['research_field']??'')===$field
+                        && (string)($existingRow['source_url']??'')===$chosen['url']
+                        && (string)($saved[$field]??'')===$chosen['value']){
+                        $existingId=(int)$existingRow['id'];break;
+                    }
+                }
+                if($existingId>0){$refreshSuggestion->execute([$json,45,$chosen['url'],$existingId]);}
+                else{$insertSuggestion->execute([$activityId,$json,45,$chosen['url']]);$counts['suggestions']++;}
                 $history->execute([$activityId,(int)$item['finding_id'],$field,$query,'candidate_found',$chosen['value'],$chosen['url'],$chosen['snippet']]);
             }
             $counts['processed']++;
