@@ -8,6 +8,8 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/listing-monitor-research-rules.php';
+require_once __DIR__ . '/listing-monitor-http.php';
+require_once __DIR__ . '/listing-monitor-content-rules.php';
 $db = bh_mysql();
 $required = ['bh_listing_checker_settings','bh_listing_check_findings','bh_listing_monitor_research_history','bh_activities'];
 $exists = $db->prepare('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?');
