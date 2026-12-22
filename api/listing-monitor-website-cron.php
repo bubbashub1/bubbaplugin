@@ -85,7 +85,7 @@ try{
  $resolve=$db->prepare("UPDATE bh_listing_check_findings SET review_status='resolved',reviewed_at=NOW() WHERE check_type='health' AND activity_id=? AND finding_type IN ('website_possible_closure','website_closure_indicated','website_temporary_closure','website_unable_to_verify') AND review_status IN ('new','follow_up')");
  $recent=$db->prepare('SELECT outcome FROM bh_listing_monitor_website_history WHERE activity_id=? AND website_url=? ORDER BY checked_at DESC,id DESC LIMIT 3');
  $activityColumns=$db->query('SHOW COLUMNS FROM bh_activities')->fetchAll(PDO::FETCH_COLUMN);
- $contentFields=array_values(array_filter(['description','phone','contact_email','facebook_url','instagram_url','booking_url','opening_times','session_information'],static fn($field)=>in_array($field,$activityColumns,true)));
+ $contentFields=array_values(array_filter(['description','contact_phone','contact_email','facebook_url','instagram_url','booking_url','opening_times','session_information'],static fn($field)=>in_array($field,$activityColumns,true)));
  $activityValues=$contentFields?$db->prepare('SELECT '.implode(',',$contentFields).' FROM bh_activities WHERE id=?'):null;
  $pageLatest=$db->prepare('SELECT extracted_fields FROM bh_listing_monitor_page_snapshots WHERE activity_id=? AND website_url=? ORDER BY id DESC LIMIT 1');
  $pageInsert=$db->prepare('INSERT INTO bh_listing_monitor_page_snapshots(activity_id,website_url,final_url,outcome,content_hash,extracted_fields,evidence) VALUES(?,?,? ,\'captured\',?,?,?)');
