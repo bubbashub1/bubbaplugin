@@ -22,11 +22,11 @@ function bh_lmr_extract_page_candidate(string $field,string $pageUrl,string $htm
 }
 
 /** Require the fetched page itself to match the activity name and, when known, locality. */
-function bh_lmr_matches_activity_identity(string $activityTitle,string $location,string $pageTitle,string $pageText,string $pageUrl,string $searchResultTitle=''): bool {
+function bh_lmr_matches_activity_identity(string $activityTitle,string $location,string $pageTitle,string $pageText): bool {
     $words=preg_split('/[^a-z0-9]+/i',strtolower($activityTitle),-1,PREG_SPLIT_NO_EMPTY)?:[];
     $words=array_values(array_unique(array_filter($words,static fn($word)=>strlen($word)>=3)));
     if(!$words)return false;
-    $haystack=strtolower($pageTitle.' '.$pageText.' '.$pageUrl.' '.$searchResultTitle);
+    $haystack=strtolower($pageTitle.' '.$pageText);
     $matches=count(array_filter($words,static fn($word)=>str_contains($haystack,$word)));
     if($matches<min(2,count($words)))return false;
     $location=trim($location);
