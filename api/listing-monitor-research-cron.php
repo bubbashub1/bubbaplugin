@@ -143,7 +143,7 @@ try {
                     'source_title'=>$chosen['title'],'source_page_title'=>$chosen['page_title'],
                     'snippet'=>$chosen['snippet'],'evidence_excerpt'=>$chosen['evidence'],
                     'evidence_note'=>'Value extracted from the fetched source page after checking activity name and locality signals. Confirm the source is organisation-controlled before approval.',
-                    'identity_match'=>'page_name_and_locality','provider'=>'Bing RSS',
+                    'identity_match'=>($location!==''?'page_name_and_locality':'page_name_only'),'provider'=>'Bing RSS',
                     'source_kind'=>'fetched_source_page','checked_at'=>gmdate('c')
                 ];
                 $json=json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);
