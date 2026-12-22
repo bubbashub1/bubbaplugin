@@ -136,7 +136,7 @@ function bh_lmc_compare_page_fields(array $previous, array $current, array $live
     $proof = [];
     foreach (['description','phone','contact_email','facebook_url','instagram_url','booking_url','opening_times','session_information'] as $field) {
         $new = trim((string)($current[$field] ?? ''));
-        if ($new === '' || !array_key_exists($field, $previous)) continue;
+        if ($new === '') continue;
         $old = trim((string)$previous[$field]);
         $normalOld = preg_replace('/\\s+/u', ' ', $old) ?? $old;
         $normalNew = preg_replace('/\\s+/u', ' ', $new) ?? $new;
