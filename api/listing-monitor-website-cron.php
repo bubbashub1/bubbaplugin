@@ -110,17 +110,19 @@ try{
     $contentHash=hash('sha256',(string)$capturedJson);
     $pageLatest->execute([$id,$url]);$priorRaw=$pageLatest->fetchColumn();$prior=is_string($priorRaw)?(json_decode($priorRaw,true)?:[]):null;
     $pageInsert->execute([$id,$url,$finalUrl,$contentHash,$capturedJson,json_encode($capturedEvidence,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE)]);
-    if(is_array($prior)){
-     $activityValues->execute([$id]);$live=$activityValues->fetch(PDO::FETCH_ASSOC)?:[];$changes=[];$evidenceByField=[];
-     $comparison=bh_lmc_compare_page_fields($prior,$captured,$live,$capturedEvidence);
-     $changes=$comparison['changes'];$evidenceByField=$comparison['evidence'];
-     if($changes){
-      $candidate=$changes+['evidence_by_field'=>$evidenceByField,'evidence_note'=>'The saved website now publishes different details from its previous checked snapshot. Compare each proposed field with the source before approval.','checked_url'=>$finalUrl,'checked_at'=>gmdate('c'),'source_kind'=>'saved_listing_website'];
-      $candidateJson=json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);
-      $contentFind->execute([$id]);$existingContent=(int)($contentFind->fetchColumn()?:0);
-      if($existingContent)$contentRefresh->execute([$candidateJson,$finalUrl,$existingContent]);
-      else $contentInsert->execute([$id,$candidateJson,$finalUrl]);
-     }
+    $activityValues->execute([$id]);$live=$activityValues->fetch(PDO::FETCH_ASSOC)?:[];
+    if(is_array($prior))$comparison=bh_lmc_compare_page_fields($prior,$captured,$live,$capturedEvidence);
+    else $comparison=bh_lmc_find_missing_live_fields($captured,$live,$capturedEvidence);
+    $changes=$comparison['changes'];$evidenceByField=$comparison['evidence'];
+    if($changes){
+     $note=is_array($prior)
+      ?'The saved website now publishes different details from its previous checked snapshot. Compare each proposed field with the source before approval.'
+      :'The saved website contains explicit details that are currently missing from this listing. Check each source value before approval.';
+     $candidate=$changes+['evidence_by_field'=>$evidenceByField,'evidence_note'=>$note,'checked_url'=>$finalUrl,'checked_at'=>gmdate('c'),'source_kind'=>'saved_listing_website'];
+     $candidateJson=json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);
+     $contentFind->execute([$id]);$existingContent=(int)($contentFind->fetchColumn()?:0);
+     if($existingContent)$contentRefresh->execute([$candidateJson,$finalUrl,$existingContent]);
+     else $contentInsert->execute([$id,$candidateJson,$finalUrl]);
     }
    }
   }catch(Throwable $e){$outcome='unable_to_verify';$evidence=substr($e->getMessage(),0,500);}
