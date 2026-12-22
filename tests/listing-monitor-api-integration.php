@@ -77,7 +77,7 @@ try {
     $seedSession($validSession, time());
     $seedSession($expiredSession, time() - 1900);
 
-    $request = static function (string $query, string $method = 'GET', ?array $body = null, ?string $session = null, array $extraHeaders = []): array {
+    $request = static function (string $query, string $method = 'GET', ?array $body = null, ?string $session = null, array $extraHeaders = [], string $endpoint = '/api/admin-listing-monitor-drafts.php'): array {
         $headers = ['Accept: application/json'];
         if ($body !== null) {
             $headers[] = 'Content-Type: application/json';
@@ -100,7 +100,7 @@ try {
             ],
         ];
         $context = stream_context_create($options);
-        $raw = file_get_contents('http://127.0.0.1:18081/api/admin-listing-monitor-drafts.php' . $query, false, $context);
+        $raw = file_get_contents('http://127.0.0.1:18081' . $endpoint . $query, false, $context);
         $status = 0;
         foreach (($http_response_header ?? []) as $header) {
             if (preg_match('/^HTTP\/\S+\s+(\d+)/', $header, $match)) { $status = (int)$match[1]; }
@@ -129,6 +129,29 @@ try {
     $list = $request('?drafts=1', 'GET', null, $validSession);
     $csrf = (string)($list['json']['csrf'] ?? '');
     $check('authenticated API returns draft list and CSRF token', $list['status'] === 200 && $csrf !== '');
+
+    $settingsGet = $request('', 'GET', null, $validSession, [], '/api/admin-listing-monitor-settings.php');
+    $settingsCsrf = (string)($settingsGet['json']['csrf'] ?? '');
+    $settingsControls = $settingsGet['json']['monitor_controls'] ?? [];
+    $check('monitor settings return safe disabled-by-default worker controls', $settingsGet['status'] === 200
+        && $settingsCsrf !== ''
+        && ($settingsControls['website_monitor_enabled'] ?? '') === '0'
+        && ($settingsControls['listing_research_enabled'] ?? '') === '0');
+
+    $settingsBadCsrf = $request('', 'POST', ['action'=>'save_monitor_controls','controls'=>['website_monitor_enabled'=>true,'listing_research_enabled'=>true],'csrf'=>'wrong'], $validSession, [], '/api/admin-listing-monitor-settings.php');
+    $check('monitor settings reject an invalid CSRF token', $settingsBadCsrf['status'] === 403);
+
+    $settingsSaved = $request('', 'POST', ['action'=>'save_monitor_controls','controls'=>['website_monitor_enabled'=>true,'listing_research_enabled'=>true],'csrf'=>$settingsCsrf], $validSession, [], '/api/admin-listing-monitor-settings.php');
+    $storedControls = $db->query("SELECT setting_key,setting_value FROM bh_listing_checker_settings WHERE setting_key IN ('website_monitor_enabled','listing_research_enabled')")->fetchAll(PDO::FETCH_KEY_PAIR);
+    $check('monitor settings can explicitly enable both workers in the disposable test database', $settingsSaved['status'] === 200
+        && ($storedControls['website_monitor_enabled'] ?? '') === '1'
+        && ($storedControls['listing_research_enabled'] ?? '') === '1');
+
+    $settingsReset = $request('', 'POST', ['action'=>'save_monitor_controls','controls'=>['website_monitor_enabled'=>false,'listing_research_enabled'=>false],'csrf'=>$settingsCsrf], $validSession, [], '/api/admin-listing-monitor-settings.php');
+    $storedControls = $db->query("SELECT setting_key,setting_value FROM bh_listing_checker_settings WHERE setting_key IN ('website_monitor_enabled','listing_research_enabled')")->fetchAll(PDO::FETCH_KEY_PAIR);
+    $check('monitor settings can explicitly disable both workers again', $settingsReset['status'] === 200
+        && ($storedControls['website_monitor_enabled'] ?? '') === '0'
+        && ($storedControls['listing_research_enabled'] ?? '') === '0');
 
     $detail = $request('?finding_id=' . $findingId, 'GET', null, $validSession);
     $check('finding review returns current and suggested listing fields', $detail['status'] === 200
