@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 /**
  * CLI-only listing-specific web research.
- * Search results are private leads for an administrator, never automatic updates.
+ * Search snippets only locate candidate pages; values are extracted from fetched pages.
  */
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/db.php';
@@ -117,7 +117,7 @@ try {
                     $page=bh_lm_fetch($resultUrl);
                     if((int)$page['status']<200||(int)$page['status']>=300)continue;
                     $pageExtract=bh_lmc_extract_page_fields((string)$page['body'],(string)$page['url']);
-                    if(!bh_lmr_matches_activity_identity($title,$location,(string)($pageExtract['page_title']??''),(string)($pageExtract['content_text']??''),(string)$page['url'],$resultTitle))continue;
+                    if(!bh_lmr_matches_activity_identity($title,$location,(string)($pageExtract['page_title']??''),(string)($pageExtract['content_text']??'')))continue;
                     $pageCandidate=bh_lmr_extract_page_candidate($field,(string)$page['url'],(string)$page['body']);
                     if($pageCandidate===null)continue;
                     if($chosen!==null&&$chosen['value']!==$pageCandidate['value']){$ambiguous=true;break;}
