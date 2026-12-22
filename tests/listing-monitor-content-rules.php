@@ -75,6 +75,17 @@ $assert(($comparison['changes']['contact_email'] ?? '') === 'new@example.org', '
 $assert(!isset($comparison['changes']['phone']), 'ignores unchanged source fields');
 $assert(isset($comparison['evidence']['contact_email']), 'retains field-specific change evidence');
 
+
+$baselineMissing = bh_lmc_find_missing_live_fields(
+    ['description'=>'Website description','phone'=>'01392 123456','opening_times'=>'Monday: 09:00–17:00'],
+    ['description'=>'Existing listing description','phone'=>'','opening_times'=>''],
+    ['description'=>'Meta description: Website description','phone'=>'Telephone link: 01392 123456','opening_times'=>'Structured hours']
+);
+$assert(($baselineMissing['changes']['phone'] ?? '') === '01392 123456', 'first website baseline suggests explicit missing contact details');
+$assert(!isset($baselineMissing['changes']['description']), 'first website baseline does not overwrite an existing description');
+$assert(($baselineMissing['changes']['opening_times'] ?? '') === 'Monday: 09:00–17:00', 'first website baseline suggests structured times missing from the listing');
+$assert(isset($baselineMissing['evidence']['opening_times']), 'first-baseline suggestions retain field evidence');
+
 $addedField = bh_lmc_compare_page_fields(
     ['phone'=>''],
     ['phone'=>'01392 654321'],
