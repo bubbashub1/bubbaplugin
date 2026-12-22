@@ -111,7 +111,8 @@ jobs:
           ! grep -q "bh_listing_check_runs" api/listing-monitor-website-cron.php
           ! grep -Eq "UPDATE[[:space:]]+bh_activities|DELETE[[:space:]]+FROM[[:space:]]+bh_activities" api/listing-monitor-website-cron.php
       - name: Run Listing Monitor offline rule tests
-        run: php tests/listing-monitor-website-rules.php
+        run: |
+          php tests/listing-monitor-website-rules.php
 
   mysql-integration:
     runs-on: ubuntu-latest
