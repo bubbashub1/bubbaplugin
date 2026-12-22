@@ -75,6 +75,25 @@ function bh_lmc_extract_page_fields(string $html, string $pageUrl): array {
         $result['evidence']['description'] = 'Page metadata description: ' . $description;
     }
 
+    $openingHours = [];
+    $sessionSchedules = [];
+    foreach ($xp->query('//script[translate(@type,"ABCDEFGHIJKLMNOPQRSTUVWXYZ","abcdefghijklmnopqrstuvwxyz")="application/ld+json"]') ?: [] as $script) {
+        $jsonText = trim((string)$script->textContent);
+        if ($jsonText === '' || strlen($jsonText) > 131072) continue;
+        $jsonData = json_decode($jsonText, true);
+        if (is_array($jsonData)) bh_lmc_collect_jsonld_times($jsonData, $openingHours, $sessionSchedules);
+    }
+    $openingHours = array_values(array_unique(array_filter($openingHours)));
+    if ($openingHours) {
+        $result['fields']['opening_times'] = mb_substr(implode("\n", $openingHours), 0, 3000, 'UTF-8');
+        $result['evidence']['opening_times'] = 'Structured opening-hours data: ' . implode('; ', $openingHours);
+    }
+    $sessionSchedules = array_values(array_unique(array_filter($sessionSchedules)));
+    if ($sessionSchedules) {
+        $result['fields']['session_information'] = mb_substr(implode("\n", $sessionSchedules), 0, 3000, 'UTF-8');
+        $result['evidence']['session_information'] = 'Structured event-schedule data: ' . implode('; ', $sessionSchedules);
+    }
+
     $found = ['contact_email' => [], 'phone' => [], 'facebook_url' => [], 'instagram_url' => [], 'booking_url' => []];
     foreach ($xp->query('//a[@href]') ?: [] as $anchor) {
         $href = trim((string)$anchor->getAttribute('href'));
@@ -115,7 +134,7 @@ function bh_lmc_extract_page_fields(string $html, string $pageUrl): array {
 function bh_lmc_compare_page_fields(array $previous, array $current, array $live, array $evidence = []): array {
     $changes = [];
     $proof = [];
-    foreach (['description','phone','contact_email','facebook_url','instagram_url','booking_url'] as $field) {
+    foreach (['description','phone','contact_email','facebook_url','instagram_url','booking_url','opening_times','session_information'] as $field) {
         $new = trim((string)($current[$field] ?? ''));
         if ($new === '' || !array_key_exists($field, $previous)) continue;
         $old = trim((string)$previous[$field]);
@@ -127,4 +146,47 @@ function bh_lmc_compare_page_fields(array $previous, array $current, array $live
         $proof[$field] = (string)($evidence[$field] ?? 'Value extracted from the saved website.');
     }
     return ['changes' => $changes, 'evidence' => $proof];
+}
+
+/** Read only explicit schema.org openingHours and eventSchedule fields. */
+function bh_lmc_collect_jsonld_times(array $node, array &$openingHours, array &$sessionSchedules, int $depth = 0): void {
+    if ($depth > 10) return;
+    foreach ($node as $key => $value) {
+        if ($key === 'openingHours') {
+            foreach (is_array($value) ? $value : [$value] as $hours) {
+                if (is_string($hours) && trim($hours) !== '') $openingHours[] = trim($hours);
+            }
+        } elseif ($key === 'openingHoursSpecification') {
+            foreach (is_array($value) && array_is_list($value) ? $value : [$value] as $spec) {
+                if (!is_array($spec)) continue;
+                $days = $spec['dayOfWeek'] ?? '';
+                $days = is_array($days) ? $days : [$days];
+                $days = array_map(static function($day): string {
+                    $day = trim((string)$day);
+                    return basename(str_replace('\\', '/', $day));
+                }, $days);
+                $opens = trim((string)($spec['opens'] ?? ''));
+                $closes = trim((string)($spec['closes'] ?? ''));
+                if ($opens !== '' && $closes !== '') $openingHours[] = implode(', ', array_filter($days)) . ': ' . $opens . '–' . $closes;
+            }
+        } elseif ($key === 'eventSchedule') {
+            foreach (is_array($value) && array_is_list($value) ? $value : [$value] as $schedule) {
+                if (!is_array($schedule)) continue;
+                $start = trim((string)($schedule['startTime'] ?? ''));
+                $end = trim((string)($schedule['endTime'] ?? ''));
+                if ($start === '' || $end === '') continue;
+                $days = $schedule['byDay'] ?? '';
+                $days = is_array($days) ? $days : [$days];
+                $days = array_map(static function($day): string {
+                    $day = trim((string)$day);
+                    return basename(str_replace('\\', '/', $day));
+                }, $days);
+                $frequency = trim((string)($schedule['repeatFrequency'] ?? ''));
+                $label = implode(', ', array_filter($days));
+                if ($frequency !== '') $label = trim($label . ' ' . $frequency);
+                $sessionSchedules[] = trim(($label !== '' ? $label . ': ' : '') . $start . '–' . $end);
+            }
+        }
+        if (is_array($value)) bh_lmc_collect_jsonld_times($value, $openingHours, $sessionSchedules, $depth + 1);
+    }
 }
