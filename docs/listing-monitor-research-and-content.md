@@ -38,7 +38,7 @@ Use the website already saved on the listing as the source of record for this fi
 
 - Fetch the existing website using the same hardened URL/redirect/public-IP/TLS/timeout/response-size rules as the current website checker.
 - Extract only fields that can be identified with reasonable confidence: page title, meta description, visible telephone/email, official Facebook/Instagram links, booking/timetable links, and clearly labelled opening/session information where present. Structured schema.org opening-hours and event-schedule fields are preferred for timing suggestions; ambiguous free text is not inferred.
-- Keep a dated snapshot and content hash so the next check can identify a change rather than merely report the same content repeatedly.
+- Keep a dated snapshot and content hash so the next check can identify a change rather than merely report the same content repeatedly. The first successful snapshot may also suggest explicit source fields that are missing from the listing; it never replaces populated listing values.
 - Compare extracted values with the current listing values. A changed source value becomes a finding with before/after values, source URL and a short evidence excerpt.
 - Do not infer a changed price, opening time, session time, age range or closure from ambiguous text.
 - A page fetch failure is an availability result, not evidence that its content changed.
@@ -74,6 +74,7 @@ The existing review draft must snapshot the exact live value for every proposed 
 3. A populated field is not replaced by a search result.
 4. No result and unavailable search provider are distinct outcomes; neither creates a made-up value.
 5. An official page changing its telephone or social link creates a before/after finding with source evidence.
+6. A first successful website snapshot can suggest a missing telephone, description or structured opening time, but does not overwrite any populated field.
 6. Unrelated page changes do not create field-change alerts.
 7. Ambiguous timetable text does not become a proposed time.
 8. Timeouts, redirects to private/reserved addresses, TLS failures and oversized responses are blocked or classified as unable to verify.
