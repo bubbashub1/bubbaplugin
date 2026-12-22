@@ -1,0 +1,101 @@
+name: Listing Monitor research and content checks
+
+on:
+  push:
+    branches:
+      - feature/listing-monitor-research-and-content
+      - fix/listing-monitor-reliability
+  pull_request:
+    branches:
+      - main
+      - feature/shared-listing-monitor
+      - feature/listing-monitor-research-and-content
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  extraction:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: dom, mbstring
+          coverage: none
+      - name: Lint extraction rules and tests
+        run: |
+          php -l api/listing-monitor-content-rules.php
+          php -l tests/listing-monitor-content-rules.php
+          php -l api/listing-monitor-http.php
+          php -l api/listing-monitor-research-cron.php
+          php -l api/listing-monitor-research-rules.php
+          php -l tests/listing-monitor-research-rules.php
+          php -l api/listing-monitor-website-cron.php
+          php -l api/admin-listing-monitor-drafts.php
+          php -l api/admin-listing-monitor-settings.php
+          php -l tests/listing-monitor-database-integration.php
+          php -l tests/listing-monitor-api-integration.php
+      - name: Verify research worker safety boundaries
+        run: |
+          grep -q "PHP_SAPI !== 'cli'" api/listing-monitor-research-cron.php
+          grep -q "GET_LOCK" api/listing-monitor-research-cron.php
+          grep -q "listing_research_enabled','0'" database/migrations/20261222_create_listing_monitor_research_history.sql
+          ! grep -Eq "UPDATE[[:space:]]+bh_activities|DELETE[[:space:]]+FROM[[:space:]]+bh_activities" api/listing-monitor-research-cron.php
+          grep -q "CURLOPT_FOLLOWLOCATION=>false" api/listing-monitor-http.php
+          grep -q "CURLOPT_SSL_VERIFYPEER=>true" api/listing-monitor-research-cron.php
+          grep -q "bh_listing_monitor_page_snapshots" api/listing-monitor-website-cron.php
+          grep -q "bh_lmc_extract_page_fields" api/listing-monitor-website-cron.php
+          grep -q "bh_lm_fetch" api/listing-monitor-research-cron.php
+          grep -q "bh_lmr_extract_page_candidate" api/listing-monitor-research-cron.php
+          ! grep -q "bh_lmr_extract_candidate" api/listing-monitor-research-cron.php
+          grep -q "contact_phone" api/listing-monitor-website-cron.php
+          grep -q "contact_phone" api/listing-monitor-research-cron.php
+          grep -q "contact_phone" api/listing-monitor-content-rules.php
+          ! grep -Eq "UPDATE[[:space:]]+bh_activities|DELETE[[:space:]]+FROM[[:space:]]+bh_activities" api/listing-monitor-website-cron.php
+      - name: Run offline extraction tests
+        run: |
+          php tests/listing-monitor-content-rules.php
+          php tests/listing-monitor-research-rules.php
+      - name: Check Listing Monitor admin JavaScript syntax
+        run: node tests/listing-monitor-admin-ui-syntax.js
+
+  mysql-integration:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up PHP with MySQL driver
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql
+          coverage: none
+      - name: Create disposable test database
+        run: mysql -h 127.0.0.1 -uroot -proot -e "CREATE DATABASE listing_monitor_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+      - name: Run Listing Monitor database integration tests
+        env:
+          LISTING_MONITOR_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=listing_monitor_test;charset=utf8mb4
+          LISTING_MONITOR_TEST_USER: root
+          LISTING_MONITOR_TEST_PASSWORD: root
+        run: php tests/listing-monitor-database-integration.php
+      - name: Run Listing Monitor admin API integration tests
+        env:
+          LISTING_MONITOR_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=listing_monitor_test;charset=utf8mb4
+          LISTING_MONITOR_TEST_USER: root
+          LISTING_MONITOR_TEST_PASSWORD: root
+        run: php tests/listing-monitor-api-integration.php

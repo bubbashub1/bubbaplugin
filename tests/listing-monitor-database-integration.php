@@ -29,6 +29,8 @@ $check = static function (string $name, bool $condition) use (&$passed, &$failed
 $tables = [
     'bh_listing_monitor_drafts',
     'bh_listing_monitor_website_history',
+    'bh_listing_monitor_page_snapshots',
+    'bh_listing_monitor_research_history',
     'bh_listing_check_findings',
     'bh_listing_check_queue',
     'bh_listing_check_runs',
@@ -49,7 +51,7 @@ $activityFields = [
     'facebook_url' => 'VARCHAR(1000) NULL',
     'instagram_url' => 'VARCHAR(1000) NULL',
     'contact_email' => 'VARCHAR(255) NULL',
-    'phone' => 'VARCHAR(100) NULL',
+    'contact_phone' => 'VARCHAR(100) NULL',
     'town' => 'VARCHAR(190) NULL',
     'region' => 'VARCHAR(190) NULL',
     'postcode' => 'VARCHAR(30) NULL',
@@ -69,12 +71,16 @@ foreach ([
     '/database/listing-checker-schema.sql',
     '/database/migrations/20261121_create_listing_monitor_drafts.sql',
     '/database/migrations/20261122_create_listing_monitor_website_checks.sql',
+    '/database/migrations/20261222_create_listing_monitor_page_snapshots.sql',
+    '/database/migrations/20261222_create_listing_monitor_research_history.sql',
 ] as $file) {
     $sql = file_get_contents($root . $file);
     if ($sql === false) { throw new RuntimeException('Could not read migration: ' . $file); }
     $db->exec($sql);
 }
 $check('all Listing Checker and Listing Monitor migrations apply to MySQL', true);
+$researchSettings=$db->query("SELECT setting_key,setting_value FROM bh_listing_checker_settings WHERE setting_key LIKE 'listing_research_%'")->fetchAll(PDO::FETCH_KEY_PAIR);
+$check('listing web research is disabled by default with bounded settings',($researchSettings['listing_research_enabled']??'')==='0'&&($researchSettings['listing_research_paused']??'')==='0'&&($researchSettings['listing_research_batch_size']??'')==='10'&&($researchSettings['listing_research_max_runtime_seconds']??'')==='120');
 $websiteSettings = $db->query("SELECT setting_key,setting_value FROM bh_listing_checker_settings WHERE setting_key LIKE 'website_monitor_%'")->fetchAll(PDO::FETCH_KEY_PAIR);
 $check('website monitor has separate safe defaults for enable, interval, batch and runtime',
     ($websiteSettings['website_monitor_enabled'] ?? '') === '0'
@@ -94,11 +100,17 @@ $history->execute([$activityId, $originalWebsite, 'possible_closure', 404, 'HTTP
 $check('website history accepts repeated private check records', (int)$db->query('SELECT COUNT(*) FROM bh_listing_monitor_website_history')->fetchColumn() === 1);
 $history->execute([$activityId, $originalWebsite, 'unable_to_verify', 503, 'Temporary server error']);
 $check('website history appends a second check without a separate state table', (int)$db->query('SELECT COUNT(*) FROM bh_listing_monitor_website_history')->fetchColumn() === 2);
+$pageSnapshot=$db->prepare("INSERT INTO bh_listing_monitor_page_snapshots(activity_id,website_url,final_url,outcome,content_hash,extracted_fields,evidence) VALUES(?,?,?,'captured',?,?,?)");
+$pageSnapshot->execute([$activityId,$originalWebsite,$originalWebsite,hash('sha256','{}'),json_encode(['contact_phone'=>'01392 123456']),json_encode(['contact_phone'=>'Telephone link: 01392 123456'])]);
+$check('page content snapshot stores extracted values and evidence separately from uptime history',(int)$db->query('SELECT COUNT(*) FROM bh_listing_monitor_page_snapshots')->fetchColumn()===1);
 
 $insertFinding = $db->prepare("INSERT INTO bh_listing_check_findings(check_type,activity_id,candidate_json,finding_type,confidence,source_url,checked_at,review_status) VALUES('health',?,?,?,?,?,NOW(),'new')");
 $insertFinding->execute([$activityId, json_encode(['website' => $originalWebsite]), 'website_possible_closure', 70, $originalWebsite]);
 $findingId = (int)$db->lastInsertId();
 $check('website finding insert accepts existing findings schema', $findingId > 0);
+$researchHistory=$db->prepare('INSERT INTO bh_listing_monitor_research_history(activity_id,finding_id,field_name,search_query,outcome,suggested_value,source_url,evidence) VALUES(?,?,?,?,?,?,?,?)');
+$researchHistory->execute([$activityId,$findingId,'contact_phone','Test activity Exeter telephone','candidate_found','01392 123456',$originalWebsite,'Search snippet evidence']);
+$check('private web research history stores field-specific query, candidate and source evidence',(int)$db->query('SELECT COUNT(*) FROM bh_listing_monitor_research_history')->fetchColumn()===1);
 
 $find = $db->prepare("SELECT id,candidate_json FROM bh_listing_check_findings WHERE check_type='health' AND activity_id=? AND finding_type=? ORDER BY id DESC LIMIT 1");
 $find->execute([$activityId, 'website_possible_closure']);

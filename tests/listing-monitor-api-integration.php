@@ -77,7 +77,7 @@ try {
     $seedSession($validSession, time());
     $seedSession($expiredSession, time() - 1900);
 
-    $request = static function (string $query, string $method = 'GET', ?array $body = null, ?string $session = null, array $extraHeaders = []): array {
+    $request = static function (string $query, string $method = 'GET', ?array $body = null, ?string $session = null, array $extraHeaders = [], string $endpoint = '/api/admin-listing-monitor-drafts.php'): array {
         $headers = ['Accept: application/json'];
         if ($body !== null) {
             $headers[] = 'Content-Type: application/json';
@@ -100,7 +100,7 @@ try {
             ],
         ];
         $context = stream_context_create($options);
-        $raw = file_get_contents('http://127.0.0.1:18081/api/admin-listing-monitor-drafts.php' . $query, false, $context);
+        $raw = file_get_contents('http://127.0.0.1:18081' . $endpoint . $query, false, $context);
         $status = 0;
         foreach (($http_response_header ?? []) as $header) {
             if (preg_match('/^HTTP\/\S+\s+(\d+)/', $header, $match)) { $status = (int)$match[1]; }
@@ -123,12 +123,51 @@ try {
     $insertActivity->execute(['API test activity', 'Original description', 'https://api-test.example.org']);
     $activityId = (int)$db->lastInsertId();
     $insertFinding = $db->prepare("INSERT INTO bh_listing_check_findings(check_type,activity_id,candidate_json,finding_type,confidence,source_url,checked_at,review_status) VALUES('health',?,?,?,70,?,NOW(),'new')");
-    $insertFinding->execute([$activityId, json_encode(['title' => 'Suggested title', 'snippet' => 'Official source evidence']), 'api_test_change', 'https://api-test.example.org']);
+    $insertFinding->execute([$activityId, json_encode(['title' => 'Suggested title', 'snippet' => 'Official source evidence', 'research_query' => 'API test activity official phone', 'source_title' => 'Official activity page', 'provider' => 'Bing RSS', 'evidence_by_field' => ['title' => 'Structured source evidence']]), 'api_test_change', 'https://api-test.example.org']);
     $findingId = (int)$db->lastInsertId();
 
     $list = $request('?drafts=1', 'GET', null, $validSession);
     $csrf = (string)($list['json']['csrf'] ?? '');
     $check('authenticated API returns draft list and CSRF token', $list['status'] === 200 && $csrf !== '');
+
+    $settingsGet = $request('', 'GET', null, $validSession, [], '/api/admin-listing-monitor-settings.php');
+    $settingsCsrf = (string)($settingsGet['json']['csrf'] ?? '');
+    $settingsControls = $settingsGet['json']['monitor_controls'] ?? [];
+    $check('monitor settings return safe disabled-by-default worker controls', $settingsGet['status'] === 200
+        && $settingsCsrf !== ''
+        && ($settingsControls['website_monitor_enabled'] ?? '') === '0'
+        && ($settingsControls['listing_research_enabled'] ?? '') === '0');
+
+    $settingsBadCsrf = $request('', 'POST', ['action'=>'save_monitor_controls','controls'=>['website_monitor_enabled'=>true,'listing_research_enabled'=>true],'csrf'=>'wrong'], $validSession, [], '/api/admin-listing-monitor-settings.php');
+    $check('monitor settings reject an invalid CSRF token', $settingsBadCsrf['status'] === 403);
+
+    $settingsSaved = $request('', 'POST', ['action'=>'save_monitor_controls','controls'=>['website_monitor_enabled'=>true,'listing_research_enabled'=>true],'csrf'=>$settingsCsrf], $validSession, [], '/api/admin-listing-monitor-settings.php');
+    $storedControls = $db->query("SELECT setting_key,setting_value FROM bh_listing_checker_settings WHERE setting_key IN ('website_monitor_enabled','listing_research_enabled')")->fetchAll(PDO::FETCH_KEY_PAIR);
+    $check('monitor settings can explicitly enable both workers in the disposable test database', $settingsSaved['status'] === 200
+        && ($storedControls['website_monitor_enabled'] ?? '') === '1'
+        && ($storedControls['listing_research_enabled'] ?? '') === '1');
+
+    $settingsReset = $request('', 'POST', ['action'=>'save_monitor_controls','controls'=>['website_monitor_enabled'=>false,'listing_research_enabled'=>false],'csrf'=>$settingsCsrf], $validSession, [], '/api/admin-listing-monitor-settings.php');
+    $storedControls = $db->query("SELECT setting_key,setting_value FROM bh_listing_checker_settings WHERE setting_key IN ('website_monitor_enabled','listing_research_enabled')")->fetchAll(PDO::FETCH_KEY_PAIR);
+    $check('monitor settings can explicitly disable both workers again', $settingsReset['status'] === 200
+        && ($storedControls['website_monitor_enabled'] ?? '') === '0'
+        && ($storedControls['listing_research_enabled'] ?? '') === '0');
+    $db->exec('DROP TABLE bh_listing_monitor_research_history');
+    $blockedResearch = $request('', 'POST', ['action'=>'save_monitor_controls','controls'=>['website_monitor_enabled'=>false,'listing_research_enabled'=>true],'csrf'=>$settingsCsrf], $validSession, [], '/api/admin-listing-monitor-settings.php');
+    $researchStillOff = $db->query("SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='listing_research_enabled'")->fetchColumn();
+    $check('research cannot be enabled until its migration is installed', $blockedResearch['status'] === 409 && $researchStillOff === '0');
+    $researchMigration = file_get_contents($root . '/database/migrations/20261222_create_listing_monitor_research_history.sql');
+    if ($researchMigration === false) throw new RuntimeException('Could not reload research history migration.');
+    $db->exec($researchMigration);
+
+    $db->exec('DROP TABLE bh_listing_monitor_page_snapshots');
+    $blockedWebsite = $request('', 'POST', ['action'=>'save_monitor_controls','controls'=>['website_monitor_enabled'=>true,'listing_research_enabled'=>false],'csrf'=>$settingsCsrf], $validSession, [], '/api/admin-listing-monitor-settings.php');
+    $websiteStillOff = $db->query("SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='website_monitor_enabled'")->fetchColumn();
+    $check('website content checks cannot be enabled until the snapshot migration is installed', $blockedWebsite['status'] === 409 && $websiteStillOff === '0');
+    $snapshotMigration = file_get_contents($root . '/database/migrations/20261222_create_listing_monitor_page_snapshots.sql');
+    if ($snapshotMigration === false) throw new RuntimeException('Could not reload page snapshot migration.');
+    $db->exec($snapshotMigration);
+
 
     $detail = $request('?finding_id=' . $findingId, 'GET', null, $validSession);
     $check('finding review returns current and suggested listing fields', $detail['status'] === 200
@@ -145,6 +184,11 @@ try {
     $draftId = (int)($saved['json']['draft_id'] ?? 0);
     $liveTitle = $db->query("SELECT title FROM bh_activities WHERE id={$activityId}")->fetchColumn();
     $check('saving a suggestion creates a private draft without changing the public listing', $saved['status'] === 200 && $draftId > 0 && $liveTitle === 'API test activity');
+    $savedEvidence = json_decode((string)$db->query("SELECT source_evidence FROM bh_listing_monitor_drafts WHERE id={$draftId}")->fetchColumn(), true) ?: [];
+    $check('private draft preserves search query, result title and field-level source evidence',
+        ($savedEvidence['research_query'] ?? '') === 'API test activity official phone'
+        && ($savedEvidence['source_title'] ?? '') === 'Official activity page'
+        && ($savedEvidence['evidence_by_field']['title'] ?? '') === 'Structured source evidence');
 
     $resaved = $request('', 'POST', ['action' => 'save_draft', 'csrf' => $csrf, 'finding_id' => $findingId, 'changes' => ['title' => 'Revised suggestion']], $validSession);
     $draftCount = (int)$db->query("SELECT COUNT(*) FROM bh_listing_monitor_drafts WHERE finding_id={$findingId} AND status='draft'")->fetchColumn();

@@ -37,7 +37,7 @@ try {
   $q=$db->prepare('SELECT * FROM bh_activities WHERE id=?');$q->execute([(int)$finding['activity_id']]);$activity=$q->fetch(PDO::FETCH_ASSOC);
   if(!$activity) bh_lm_reply(404,['ok'=>false,'error'=>'The activity linked to this finding no longer exists.']);
   $finding['candidate']=json_decode((string)$finding['candidate_json'],true)?:[];unset($finding['candidate_json']);
-  $safeFields=['title','description','short_description','website','booking_url','facebook_url','instagram_url','contact_email','phone','town','region','postcode','category','age_range','price','price_details','opening_times','session_information'];
+  $safeFields=['title','description','short_description','website','booking_url','facebook_url','instagram_url','contact_email','contact_phone','town','region','postcode','category','age_range','price','price_details','opening_times','session_information'];
   $editable=[];foreach($safeFields as $field)if(array_key_exists($field,$activity))$editable[$field]=['current'=>$activity[$field],'suggested'=>$finding['candidate'][$field]??null];
   // Missing-image findings are evidence that the listing has no image; they do not contain a replacement image.
   // Expose the current image state separately so the review screen can explain this without inventing a suggestion.
@@ -62,7 +62,7 @@ try {
  if($action==='approve_draft'){
   $draftId=max(0,(int)($input['draft_id']??0));
   if($draftId<1||empty($input['confirm'])) bh_lm_reply(422,['ok'=>false,'error'=>'Explicit approval confirmation is required.']);
-  $allowed=['title','description','short_description','website','booking_url','facebook_url','instagram_url','contact_email','phone','town','region','postcode','category','age_range','price','price_details','opening_times','session_information'];
+  $allowed=['title','description','short_description','website','booking_url','facebook_url','instagram_url','contact_email','contact_phone','town','region','postcode','category','age_range','price','price_details','opening_times','session_information'];
   try{
    $db->beginTransaction();
    $q=$db->prepare("SELECT * FROM bh_listing_monitor_drafts WHERE id=? FOR UPDATE");$q->execute([$draftId]);$draft=$q->fetch(PDO::FETCH_ASSOC);
@@ -99,7 +99,7 @@ try {
  if(!$finding||empty($finding['activity_id'])) bh_lm_reply(404,['ok'=>false,'error'=>'This finding is not linked to an existing activity.']);
  $q=$db->prepare('SELECT * FROM bh_activities WHERE id=?');$q->execute([(int)$finding['activity_id']]);$activity=$q->fetch(PDO::FETCH_ASSOC);
  if(!$activity) bh_lm_reply(404,['ok'=>false,'error'=>'Activity not found.']);
- $allowed=['title','description','short_description','website','booking_url','facebook_url','instagram_url','contact_email','phone','town','region','postcode','category','age_range','price','price_details','opening_times','session_information'];
+ $allowed=['title','description','short_description','website','booking_url','facebook_url','instagram_url','contact_email','contact_phone','town','region','postcode','category','age_range','price','price_details','opening_times','session_information'];
  $snapshot=[];$proposed=[];
  foreach($changes as $field=>$value){
   if(!in_array($field,$allowed,true)||!array_key_exists($field,$activity)) bh_lm_reply(422,['ok'=>false,'error'=>'One or more selected fields cannot be edited here.']);
@@ -112,7 +112,11 @@ try {
   $snapshot[$field]=$activity[$field];$proposed[$field]=$text;
  }
  $candidate=json_decode((string)$finding['candidate_json'],true)?:[];
- $evidence=trim((string)($candidate['snippet']??$candidate['evidence_note']??''));
+ $evidencePayload=[];
+ foreach(['snippet','evidence_note','evidence_by_field','research_query','source_title','provider','source_kind','checked_url','checked_at','outcome','http_status'] as $evidenceKey){
+  if(array_key_exists($evidenceKey,$candidate))$evidencePayload[$evidenceKey]=$candidate[$evidenceKey];
+ }
+ $evidence=$evidencePayload?json_encode($evidencePayload,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE):trim((string)($candidate['snippet']??$candidate['evidence_note']??''));
  $encodedSnapshot=json_encode($snapshot,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
  $encodedChanges=json_encode($proposed,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
  $q=$db->prepare("SELECT id FROM bh_listing_monitor_drafts WHERE finding_id=? AND status='draft' ORDER BY id DESC LIMIT 1");$q->execute([$findingId]);$draftId=(int)($q->fetchColumn()?:0);
