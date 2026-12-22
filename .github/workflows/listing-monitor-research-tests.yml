@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/listing-monitor-research-and-content
+      - feature/shared-listing-monitor
       - fix/listing-monitor-reliability
   pull_request:
     branches:
