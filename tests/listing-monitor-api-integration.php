@@ -123,7 +123,7 @@ try {
     $insertActivity->execute(['API test activity', 'Original description', 'https://api-test.example.org']);
     $activityId = (int)$db->lastInsertId();
     $insertFinding = $db->prepare("INSERT INTO bh_listing_check_findings(check_type,activity_id,candidate_json,finding_type,confidence,source_url,checked_at,review_status) VALUES('health',?,?,?,70,?,NOW(),'new')");
-    $insertFinding->execute([$activityId, json_encode(['title' => 'Suggested title', 'snippet' => 'Official source evidence']), 'api_test_change', 'https://api-test.example.org']);
+    $insertFinding->execute([$activityId, json_encode(['title' => 'Suggested title', 'snippet' => 'Official source evidence', 'research_query' => 'API test activity official phone', 'source_title' => 'Official activity page', 'provider' => 'Bing RSS', 'evidence_by_field' => ['title' => 'Structured source evidence']]), 'api_test_change', 'https://api-test.example.org']);
     $findingId = (int)$db->lastInsertId();
 
     $list = $request('?drafts=1', 'GET', null, $validSession);
@@ -168,6 +168,11 @@ try {
     $draftId = (int)($saved['json']['draft_id'] ?? 0);
     $liveTitle = $db->query("SELECT title FROM bh_activities WHERE id={$activityId}")->fetchColumn();
     $check('saving a suggestion creates a private draft without changing the public listing', $saved['status'] === 200 && $draftId > 0 && $liveTitle === 'API test activity');
+    $savedEvidence = json_decode((string)$db->query("SELECT source_evidence FROM bh_listing_monitor_drafts WHERE id={$draftId}")->fetchColumn(), true) ?: [];
+    $check('private draft preserves search query, result title and field-level source evidence',
+        ($savedEvidence['research_query'] ?? '') === 'API test activity official phone'
+        && ($savedEvidence['source_title'] ?? '') === 'Official activity page'
+        && ($savedEvidence['evidence_by_field']['title'] ?? '') === 'Structured source evidence');
 
     $resaved = $request('', 'POST', ['action' => 'save_draft', 'csrf' => $csrf, 'finding_id' => $findingId, 'changes' => ['title' => 'Revised suggestion']], $validSession);
     $draftCount = (int)$db->query("SELECT COUNT(*) FROM bh_listing_monitor_drafts WHERE finding_id={$findingId} AND status='draft'")->fetchColumn();
