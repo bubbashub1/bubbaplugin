@@ -95,7 +95,7 @@ function bh_lmc_extract_page_fields(string $html, string $pageUrl): array {
         $host = strtolower((string)(parse_url($absolute, PHP_URL_HOST) ?: ''));
         if (preg_match('/(^|\\.)facebook\\.com$/', $host)) $found['facebook_url'][$absolute] = 'Facebook link: ' . $absolute;
         if (preg_match('/(^|\\.)instagram\\.com$/', $host)) $found['instagram_url'][$absolute] = 'Instagram link: ' . $absolute;
-        if (preg_match('/book|timetable|schedule|reserve|classes/i', $label . ' ' . $href)) $found['booking_url'][$absolute] = 'Booking/timetable link: ' . ($label !== '' ? $label . ' — ' : '') . $absolute;
+        if (stripos($label . ' ' . $href, 'book') !== false || preg_match('/timetable|schedule|reserve|classes/i', $label . ' ' . $href)) $found['booking_url'][$absolute] = 'Booking/timetable link: ' . ($label !== '' ? $label . ' — ' : '') . $absolute;
     }
 
     foreach ($found as $field => $values) {
