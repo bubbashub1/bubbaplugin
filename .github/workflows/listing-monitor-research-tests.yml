@@ -32,6 +32,10 @@ jobs:
           php -l api/listing-monitor-research-rules.php
           php -l tests/listing-monitor-research-rules.php
           php -l api/listing-monitor-website-cron.php
+          php -l api/admin-listing-monitor-drafts.php
+          php -l api/admin-listing-monitor-settings.php
+          php -l tests/listing-monitor-database-integration.php
+          php -l tests/listing-monitor-api-integration.php
       - name: Verify research worker safety boundaries
         run: |
           grep -q "PHP_SAPI !== 'cli'" api/listing-monitor-research-cron.php
