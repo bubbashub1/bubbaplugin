@@ -94,7 +94,7 @@ function bh_lmc_extract_page_fields(string $html, string $pageUrl): array {
         $result['evidence']['session_information'] = 'Structured event-schedule data: ' . implode('; ', $sessionSchedules);
     }
 
-    $found = ['contact_email' => [], 'phone' => [], 'facebook_url' => [], 'instagram_url' => [], 'booking_url' => []];
+    $found = ['contact_email' => [], 'contact_phone' => [], 'facebook_url' => [], 'instagram_url' => [], 'booking_url' => []];
     foreach ($xp->query('//a[@href]') ?: [] as $anchor) {
         $href = trim((string)$anchor->getAttribute('href'));
         $label = bh_lmc_normalize_text((string)$anchor->textContent, 180);
@@ -106,7 +106,7 @@ function bh_lmc_extract_page_fields(string $html, string $pageUrl): array {
         if (stripos($href, 'tel:') === 0) {
             $phone = preg_replace('/[^0-9+(). x-]/', '', rawurldecode(substr($href, 4))) ?? '';
             $phone = trim($phone);
-            if (strlen(preg_replace('/\\D/', '', $phone) ?? '') >= 7) $found['phone'][$phone] = 'Telephone link: ' . $phone;
+            if (strlen(preg_replace('/\\D/', '', $phone) ?? '') >= 7) $found['contact_phone'][$phone] = 'Telephone link: ' . $phone;
             continue;
         }
         $absolute = bh_lmc_absolute_url($href, $pageUrl);
@@ -134,10 +134,10 @@ function bh_lmc_extract_page_fields(string $html, string $pageUrl): array {
 function bh_lmc_compare_page_fields(array $previous, array $current, array $live, array $evidence = []): array {
     $changes = [];
     $proof = [];
-    foreach (['description','phone','contact_email','facebook_url','instagram_url','booking_url','opening_times','session_information'] as $field) {
+    foreach (['description','contact_phone','contact_email','facebook_url','instagram_url','booking_url','opening_times','session_information'] as $field) {
         $new = trim((string)($current[$field] ?? ''));
         if ($new === '') continue;
-        $old = trim((string)$previous[$field]);
+        $old = trim((string)($previous[$field] ?? ($field === 'contact_phone' ? ($previous['phone'] ?? '') : '')));
         $normalOld = preg_replace('/\\s+/u', ' ', $old) ?? $old;
         $normalNew = preg_replace('/\\s+/u', ' ', $new) ?? $new;
         if (strcasecmp($normalOld, $normalNew) === 0) continue;
@@ -195,7 +195,7 @@ function bh_lmc_collect_jsonld_times(array $node, array &$openingHours, array &$
 function bh_lmc_find_missing_live_fields(array $source, array $live, array $evidence = []): array {
     $suggestions = [];
     $proof = [];
-    foreach (['description','phone','contact_email','facebook_url','instagram_url','booking_url','opening_times','session_information'] as $field) {
+    foreach (['description','contact_phone','contact_email','facebook_url','instagram_url','booking_url','opening_times','session_information'] as $field) {
         $value = trim((string)($source[$field] ?? ''));
         if ($value === '' || trim((string)($live[$field] ?? '')) !== '') continue;
         $suggestions[$field] = $value;
