@@ -149,7 +149,7 @@ function bh_lmr_extract_candidate(string $field,string $url,string $snippet):?st
     }
     if($field==='contact_email'){
         if(!preg_match_all('/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i',$text,$m))return null;
-        $values=array_values(array_unique(array_filter($m[0],static fn($v)=>filter_var($v,FILTER_VALIDATE_EMAIL)));
+        $values=array_values(array_unique(array_filter($m[0],static fn($v)=>filter_var($v,FILTER_VALIDATE_EMAIL))));
         return count($values)===1?$values[0]:null;
     }
     if($field==='facebook_url'||$field==='instagram_url'){
