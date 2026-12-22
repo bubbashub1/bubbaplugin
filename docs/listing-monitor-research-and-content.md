@@ -64,7 +64,7 @@ The existing review draft must snapshot the exact live value for every proposed 
 - No user-controlled URL may bypass the current public-IP and redirect validation.
 - Store each attempt and distinguish no result, source unavailable, parse failure and usable evidence.
 - Deduplicate repeated identical suggestions while retaining dated evidence/history.
-- New research/content workers remain disabled and unscheduled until staging acceptance.
+- New research/content workers remain disabled and unscheduled until staging acceptance. The admin settings API refuses to enable either worker until its required additive migration is present.
 - Do not run the website worker or research worker against production as part of development.
 
 ## Acceptance tests
