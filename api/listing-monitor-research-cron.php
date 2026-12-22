@@ -94,26 +94,41 @@ try {
 
             $words=preg_split('/[^a-z0-9]+/i',strtolower($title),-1,PREG_SPLIT_NO_EMPTY)?:[];
             $words=array_values(array_unique(array_filter($words,static fn($w)=>strlen($w)>=3)));
-            $minimum=min(2,count($words));$chosen=null;$ambiguous=false;
+            $minimum=min(2,count($words));$chosen=null;$ambiguous=false;$sourcePagesChecked=0;
             foreach($xml->channel->item as $entry){
                 $resultTitle=trim((string)$entry->title);$resultUrl=trim((string)$entry->link);
-                $snippet=trim(preg_replace('/\s+/u',' ',strip_tags((string)$entry->description))??'');
+                $snippet=trim(preg_replace('/\\s+/u',' ',strip_tags((string)$entry->description))??'');
                 $haystack=strtolower($resultTitle.' '.$snippet.' '.$resultUrl);
                 $matches=count(array_filter($words,static fn($word)=>str_contains($haystack,$word)));
                 if($minimum===0||$matches<$minimum)continue;
                 if($location!==''&&!str_contains(strtolower($resultTitle.' '.$snippet),strtolower($location)))continue;
                 $parts=parse_url($resultUrl);
                 if(!is_array($parts)||!in_array(strtolower((string)($parts['scheme']??'')),['http','https'],true)||empty($parts['host'])||isset($parts['user'])||isset($parts['pass']))continue;
-                if(preg_match('/(^|\.)bing\.com$/i',(string)$parts['host'])){
+                if(preg_match('/(^|\\.)bing\\.com$/i',(string)$parts['host'])){
                     parse_str((string)($parts['query']??''),$bp);$encoded=(string)($bp['u']??'');
                     if(str_starts_with($encoded,'a1')){$decoded=base64_decode(strtr(substr($encoded,2),'-_','+/'));if(is_string($decoded))$resultUrl=$decoded;}
                 }
                 $finalParts=parse_url($resultUrl);
                 if(!is_array($finalParts)||!in_array(strtolower((string)($finalParts['scheme']??'')),['http','https'],true)||empty($finalParts['host'])||isset($finalParts['user'])||isset($finalParts['pass']))continue;
-                $value=bh_lmr_extract_candidate($field,$resultUrl,$snippet);
-                if($value===null)continue;
-                if($chosen!==null&&$chosen['value']!==$value){$ambiguous=true;break;}
-                $chosen=['value'=>$value,'url'=>$resultUrl,'title'=>$resultTitle,'snippet'=>mb_substr($snippet,0,1000)];
+                if($sourcePagesChecked>=5)break;
+                $sourcePagesChecked++;
+                try{
+                    // A search snippet can identify a page to inspect, but never supplies a proposed value.
+                    $page=bh_lm_fetch($resultUrl);
+                    if((int)$page['status']<200||(int)$page['status']>=300)continue;
+                    if(!bh_lmr_matches_activity_identity($title,$location,(string)($page['title']??''),(string)($page['body']??''),(string)$page['url'],$resultTitle))continue;
+                    $pageCandidate=bh_lmr_extract_page_candidate($field,(string)$page['url'],(string)$page['body']);
+                    if($pageCandidate===null)continue;
+                    if($chosen!==null&&$chosen['value']!==$pageCandidate['value']){$ambiguous=true;break;}
+                    $chosen=[
+                        'value'=>$pageCandidate['value'],'url'=>(string)$page['url'],
+                        'title'=>$resultTitle,'snippet'=>mb_substr($snippet,0,1000),
+                        'evidence'=>$pageCandidate['evidence'],'page_title'=>$pageCandidate['page_title']
+                    ];
+                }catch(Throwable $sourceError){
+                    // One inaccessible result does not stop checking other bounded candidates.
+                    continue;
+                }
             }
             if($ambiguous){
                 $history->execute([$activityId,(int)$item['finding_id'],$field,$query,'ambiguous',null,null,'Search results returned conflicting values. No suggestion was created.']);
@@ -124,9 +139,11 @@ try {
             }else{
                 $candidate=[
                     $field=>$chosen['value'],'research_field'=>$field,'research_query'=>$query,
-                    'source_title'=>$chosen['title'],'snippet'=>$chosen['snippet'],
-                    'evidence_note'=>'Public search result lead only. Confirm the source belongs to this activity before approval.',
-                    'provider'=>'Bing RSS','source_kind'=>'search_result','checked_at'=>gmdate('c')
+                    'source_title'=>$chosen['title'],'source_page_title'=>$chosen['page_title'],
+                    'snippet'=>$chosen['snippet'],'evidence_excerpt'=>$chosen['evidence'],
+                    'evidence_note'=>'Value extracted from the fetched source page after checking activity name and locality signals. Confirm the source is organisation-controlled before approval.',
+                    'identity_match'=>'page_name_and_locality','provider'=>'Bing RSS',
+                    'source_kind'=>'fetched_source_page','checked_at'=>gmdate('c')
                 ];
                 $json=json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);
                 $existingSuggestion->execute([$activityId]);
@@ -140,9 +157,9 @@ try {
                         $existingId=(int)$existingRow['id'];break;
                     }
                 }
-                if($existingId>0){$refreshSuggestion->execute([$json,45,$chosen['url'],$existingId]);}
-                else{$insertSuggestion->execute([$activityId,$json,45,$chosen['url']]);$counts['suggestions']++;}
-                $history->execute([$activityId,(int)$item['finding_id'],$field,$query,'candidate_found',$chosen['value'],$chosen['url'],$chosen['snippet']]);
+                if($existingId>0){$refreshSuggestion->execute([$json,70,$chosen['url'],$existingId]);}
+                else{$insertSuggestion->execute([$activityId,$json,70,$chosen['url']]);$counts['suggestions']++;}
+                $history->execute([$activityId,(int)$item['finding_id'],$field,$query,'candidate_found',$chosen['value'],$chosen['url'],$chosen['evidence']]);
             }
             $counts['processed']++;
         }catch(Throwable $e){
