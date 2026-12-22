@@ -17,7 +17,7 @@ function bh_lmr_extract_candidate(string $field,string $url,string $snippet): ?s
     if($field==='facebook_url'||$field==='instagram_url'){
         $domain=$field==='facebook_url'?'facebook.com':'instagram.com';$values=[];
         if(str_contains(strtolower((string)parse_url($url,PHP_URL_HOST)),$domain))$values[]=$url;
-        if(preg_match_all('~https?://(?:www\\.)?'.preg_quote($domain,'~').'/[^\\s<>"\\']+~i',$text,$m))$values=array_merge($values,$m[0]);
+        if(preg_match_all('~https?://(?:www\\.)?'.preg_quote($domain,'~').'/[^\\s<>" ]+~i',$text,$m))$values=array_merge($values,$m[0]);
         $values=array_values(array_unique(array_map(static fn($v)=>rtrim($v,'.,;)'),$values)));
         return count($values)===1?$values[0]:null;
     }
