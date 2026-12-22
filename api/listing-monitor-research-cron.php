@@ -116,7 +116,8 @@ try {
                     // A search snippet can identify a page to inspect, but never supplies a proposed value.
                     $page=bh_lm_fetch($resultUrl);
                     if((int)$page['status']<200||(int)$page['status']>=300)continue;
-                    if(!bh_lmr_matches_activity_identity($title,$location,(string)($page['title']??''),(string)($page['body']??''),(string)$page['url'],$resultTitle))continue;
+                    $pageExtract=bh_lmc_extract_page_fields((string)$page['body'],(string)$page['url']);
+                    if(!bh_lmr_matches_activity_identity($title,$location,(string)($pageExtract['page_title']??''),(string)($pageExtract['content_text']??''),(string)$page['url'],$resultTitle))continue;
                     $pageCandidate=bh_lmr_extract_page_candidate($field,(string)$page['url'],(string)$page['body']);
                     if($pageCandidate===null)continue;
                     if($chosen!==null&&$chosen['value']!==$pageCandidate['value']){$ambiguous=true;break;}
