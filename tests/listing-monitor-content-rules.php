@@ -49,4 +49,28 @@ $assert($empty['fields'] === [], 'empty page returns no suggestions');
 $assert(bh_lmc_absolute_url('javascript:alert(1)', 'https://example.org/') === null, 'rejects script URLs');
 $assert(bh_lmc_absolute_url('https://user:pass@example.org/', 'https://example.org/') === null, 'rejects credential-bearing URLs');
 
+
+$comparison = bh_lmc_compare_page_fields(
+    ['description'=>'Old description','phone'=>'01392 123456','contact_email'=>'hello@example.org'],
+    ['description'=>'New description','phone'=>'01392 123456','contact_email'=>'new@example.org'],
+    ['description'=>'Old description','phone'=>'01392 123456','contact_email'=>'hello@example.org'],
+    ['description'=>'Meta description: New description','contact_email'=>'mailto:new@example.org']
+);
+$assert(($comparison['changes']['description'] ?? '') === 'New description', 'detects a changed source description');
+$assert(($comparison['changes']['contact_email'] ?? '') === 'new@example.org', 'detects a changed source email');
+$assert(!isset($comparison['changes']['phone']), 'ignores unchanged source fields');
+$assert(isset($comparison['evidence']['contact_email']), 'retains field-specific change evidence');
+$alreadyCurrent = bh_lmc_compare_page_fields(
+    ['phone'=>'01392 123456'],
+    ['phone'=>'01392 654321'],
+    ['phone'=>'01392 654321']
+);
+$assert($alreadyCurrent['changes'] === [], 'does not suggest a value already on the live listing');
+$removed = bh_lmc_compare_page_fields(
+    ['phone'=>'01392 123456'],
+    [],
+    ['phone'=>'01392 123456']
+);
+$assert($removed['changes'] === [], 'does not infer a deletion from a missing source field');
+
 echo "Listing Monitor content extraction tests passed: {$checks} checks.\n";
