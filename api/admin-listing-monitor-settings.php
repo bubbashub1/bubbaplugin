@@ -55,7 +55,9 @@ try {
   $save=$db->prepare('INSERT INTO bh_listing_checker_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)');
   $saved=[];
   foreach($allowedControls as $key){
-   $value=!empty($controls[$key])?'1':'0';
+   $raw=$controls[$key]??false;
+   if(!is_bool($raw)&&!in_array($raw,[0,1,'0','1'],true))bh_monitor_settings_reply(422,['ok'=>false,'error'=>'Monitor control values must be true or false.']);
+   $value=($raw===true||$raw===1||$raw==='1')?'1':'0';
    $save->execute([$key,$value]);$saved[$key]=$value;
   }
   bh_monitor_settings_reply(200,['ok'=>true,'monitor_controls'=>$saved,'message'=>'Monitor controls saved. Worker scheduling is managed separately by the server.']);
