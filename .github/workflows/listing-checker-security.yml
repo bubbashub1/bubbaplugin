@@ -41,6 +41,9 @@ jobs:
             api/listing-monitor-website-cron.php \
             api/listing-monitor-website-rules.php \
             api/listing-monitor-content-rules.php \
+            api/listing-monitor-research-rules.php \
+            api/listing-monitor-research-cron.php \
+            tests/listing-monitor-research-rules.php \
             api/listing-monitor-research-cron.php \
             tests/listing-monitor-content-rules.php \
             tests/listing-monitor-website-rules.php \
@@ -118,10 +121,14 @@ jobs:
           ! grep -Eq "UPDATE[[:space:]]+bh_activities|DELETE[[:space:]]+FROM[[:space:]]+bh_activities" api/listing-monitor-research-cron.php
           grep -q "CURLOPT_FOLLOWLOCATION=>false" api/listing-monitor-research-cron.php
           grep -q "CURLOPT_SSL_VERIFYPEER=>true" api/listing-monitor-research-cron.php
+          grep -q "bh_listing_monitor_page_snapshots" api/listing-monitor-website-cron.php
+          grep -q "bh_lmc_extract_page_fields" api/listing-monitor-website-cron.php
+          ! grep -Eq "UPDATE[[:space:]]+bh_activities|DELETE[[:space:]]+FROM[[:space:]]+bh_activities" api/listing-monitor-website-cron.php
       - name: Run Listing Monitor offline rule tests
         run: |
           php tests/listing-monitor-website-rules.php
           php tests/listing-monitor-content-rules.php
+          php tests/listing-monitor-research-rules.php
 
   mysql-integration:
     runs-on: ubuntu-latest
