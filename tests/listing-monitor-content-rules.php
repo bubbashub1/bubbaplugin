@@ -40,6 +40,20 @@ $assert(($fields['instagram_url'] ?? '') === 'https://www.instagram.com/littleac
 $assert(($fields['booking_url'] ?? '') === 'https://example.org/bookings', 'resolves relative booking link');
 $assert(isset($extracted['evidence']['phone']), 'retains evidence for extracted phone');
 
+
+$structuredHtml = <<<'HTML'
+<html><head><script type="application/ld+json">{
+  "@context":"https://schema.org",
+  "@type":"LocalBusiness",
+  "openingHoursSpecification":[{"@type":"OpeningHoursSpecification","dayOfWeek":"https://schema.org/Monday","opens":"09:00","closes":"17:00"}],
+  "eventSchedule":{"@type":"Schedule","byDay":"https://schema.org/Tuesday","startTime":"10:00","endTime":"11:30","repeatFrequency":"P1W"}
+}</script></head><body>Structured timetable</body></html>
+HTML;
+$structured = bh_lmc_extract_page_fields($structuredHtml, 'https://example.org/times');
+$assert(str_contains((string)($structured['fields']['opening_times'] ?? ''), 'Monday: 09:00–17:00'), 'extracts explicit structured opening hours');
+$assert(str_contains((string)($structured['fields']['session_information'] ?? ''), 'Tuesday P1W: 10:00–11:30'), 'extracts explicit structured event schedule');
+$assert(isset($structured['evidence']['session_information']), 'retains structured schedule evidence');
+
 $ambiguous = '<html><body><a href="tel:01234 567890">Call</a><a href="tel:09876 543210">Phone</a></body></html>';
 $ambiguousFields = bh_lmc_extract_page_fields($ambiguous, 'https://example.org/');
 $assert(!isset($ambiguousFields['fields']['phone']), 'does not choose between conflicting telephone links');
