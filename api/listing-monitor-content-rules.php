@@ -190,3 +190,16 @@ function bh_lmc_collect_jsonld_times(array $node, array &$openingHours, array &$
         if (is_array($value)) bh_lmc_collect_jsonld_times($value, $openingHours, $sessionSchedules, $depth + 1);
     }
 }
+
+/** Suggest only explicit source fields missing from the current listing on first baseline. */
+function bh_lmc_find_missing_live_fields(array $source, array $live, array $evidence = []): array {
+    $suggestions = [];
+    $proof = [];
+    foreach (['description','phone','contact_email','facebook_url','instagram_url','booking_url','opening_times','session_information'] as $field) {
+        $value = trim((string)($source[$field] ?? ''));
+        if ($value === '' || trim((string)($live[$field] ?? '')) !== '') continue;
+        $suggestions[$field] = $value;
+        $proof[$field] = (string)($evidence[$field] ?? 'Value extracted from the saved website.');
+    }
+    return ['changes' => $suggestions, 'evidence' => $proof];
+}
