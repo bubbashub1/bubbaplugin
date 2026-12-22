@@ -33,7 +33,7 @@ $fields = $extracted['fields'];
 $assert(bh_lmc_absolute_url('/bookings', 'https://example.org/about') === 'https://example.org/bookings', 'resolves root-relative links');
 $assert(($fields['title'] ?? '') === 'Little Acorns Playgroup', 'extracts page title');
 $assert(($fields['description'] ?? '') === 'Friendly weekly toddler sessions in Exeter.', 'extracts metadata description');
-$assert(($fields['phone'] ?? '') === '01392 123456', 'extracts explicit telephone link');
+$assert(($fields['contact_phone'] ?? '') === '01392 123456', 'extracts explicit telephone link');
 $assert(($fields['contact_email'] ?? '') === 'hello@example.org', 'extracts explicit email link');
 $assert(($fields['facebook_url'] ?? '') === 'https://www.facebook.com/littleacorns', 'extracts Facebook link');
 $assert(($fields['instagram_url'] ?? '') === 'https://www.instagram.com/littleacorns/', 'extracts Instagram link');
@@ -92,6 +92,11 @@ $addedField = bh_lmc_compare_page_fields(
     ['contact_phone'=>'']
 );
 $assert(($addedField['changes']['contact_phone'] ?? '') === '01392 654321', 'detects a newly added source field after the baseline snapshot');
+
+$missingPreviousField = bh_lmc_compare_page_fields([], ['contact_phone'=>'01392 111222'], ['contact_phone'=>'']);
+$assert(($missingPreviousField['changes']['contact_phone'] ?? '') === '01392 111222', 'safely handles a field missing from an older snapshot');
+$legacySnapshot = bh_lmc_compare_page_fields(['phone'=>'01392 123456'], ['contact_phone'=>'01392 654321'], ['contact_phone'=>'']);
+$assert(($legacySnapshot['changes']['contact_phone'] ?? '') === '01392 654321', 'compares telephone values from snapshots created before the contact_phone mapping');
 
 $alreadyCurrent = bh_lmc_compare_page_fields(
     ['contact_phone'=>'01392 123456'],
