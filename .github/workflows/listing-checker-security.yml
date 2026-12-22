@@ -38,7 +38,6 @@ jobs:
             api/admin-listing-monitor-drafts.php \
             api/listing-monitor-website-cron.php \
             api/listing-monitor-website-rules.php \
-            api/listing-monitor-research-cron.php \
             tests/listing-monitor-website-rules.php \
             tests/listing-monitor-database-integration.php \
             tests/listing-monitor-api-integration.php
