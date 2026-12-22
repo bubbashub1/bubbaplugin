@@ -24,9 +24,12 @@ For an existing activity with a missing field:
 
 - Build a narrow search query from the exact activity name, town/region and the field being researched.
 - Search only when a field is genuinely missing; do not overwrite a populated field with a search result.
-- Prefer the organisation's own website and business-controlled public profiles. Treat directories, aggregators and search snippets as leads, not authoritative confirmation.
-- Record the exact query, provider, result title, source URL, snippet/evidence, field name, extracted candidate value, search time and confidence.
-- Never turn a search result into a public update. It must appear as a proposed value in the existing review flow.
+- Use search-result titles and snippets only to locate candidate pages; they are never field evidence.
+- Fetch a maximum of five relevant candidate pages per activity through the shared hardened HTTP helper. Revalidate every redirect and DNS result, and reject private/reserved addresses, unsupported ports, oversized responses and failed TLS checks.
+- Require the fetched page title and page text themselves to match the activity name and, when known, its locality. A matching search-result title or snippet cannot satisfy this identity check.
+- Extract the proposed field value and evidence excerpt from the fetched page itself. If the page is inaccessible, identity is uncertain, or the requested field is not explicitly present, do not create a proposed value.
+- Record the exact query, provider, search-result title, fetched page title and URL, extracted value, field-specific evidence excerpt, observation time and confidence/reason.
+- A page-name/locality match does not prove that the page is organisation-controlled. The review screen must say this clearly and require the administrator to confirm ownership before approval.
 - If no usable value is found, record that research was attempted and leave the field blank; do not invent a value.
 - Avoid image suggestions in this workstream. Images need separate rights/permission review.
 
@@ -50,10 +53,11 @@ Every proposed change must show:
 
 - Listing name and field.
 - Current value and proposed value.
-- Source URL and the exact evidence excerpt.
+- Search-result title and fetched page title.
+- Fetched source URL and the exact field-specific evidence excerpt.
 - When the source was checked.
-- Why the source is considered relevant and a confidence label.
-- Whether the evidence came from an official source, a public profile, or a third-party search result.
+- The name/locality match and confidence reason.
+- A clear warning that page identity matching does not prove organisation ownership; the administrator must confirm that the source is controlled by the organisation before approval.
 
 The existing review draft must snapshot the exact live value for every proposed field. Approval must continue to reject stale snapshots. Rejecting or ignoring a finding must never alter the public listing.
 
@@ -70,7 +74,8 @@ The existing review draft must snapshot the exact live value for every proposed 
 ## Acceptance tests
 
 1. A listing missing a telephone number can produce a private, sourced candidate; the listing's live telephone remains unchanged.
-2. A search result for a similarly named organisation in another town is rejected or marked low-confidence, not presented as a confident suggestion.
+2. A search result for a similarly named organisation in another town is rejected because the fetched page itself fails the locality match.
+3. A search snippet containing a phone number, email or timetable does not create a proposed value when the fetched page does not contain that value.
 3. A populated field is not replaced by a search result.
 4. No result and unavailable search provider are distinct outcomes; neither creates a made-up value.
 5. An official page changing its telephone or social link creates a before/after finding with source evidence.
