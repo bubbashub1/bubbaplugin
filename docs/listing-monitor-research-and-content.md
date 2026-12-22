@@ -76,17 +76,17 @@ The existing review draft must snapshot the exact live value for every proposed 
 1. A listing missing a telephone number can produce a private, sourced candidate; the listing's live telephone remains unchanged.
 2. A search result for a similarly named organisation in another town is rejected because the fetched page itself fails the locality match.
 3. A search snippet containing a phone number, email or timetable does not create a proposed value when the fetched page does not contain that value.
-3. A populated field is not replaced by a search result.
-4. No result and unavailable search provider are distinct outcomes; neither creates a made-up value.
-5. An official page changing its telephone or social link creates a before/after finding with source evidence.
-6. A first successful website snapshot can suggest a missing telephone, description or structured opening time, but does not overwrite any populated field.
-6. Unrelated page changes do not create field-change alerts.
-7. Ambiguous timetable text does not become a proposed time.
-8. Timeouts, redirects to private/reserved addresses, TLS failures and oversized responses are blocked or classified as unable to verify.
-9. Repeated identical evidence is deduplicated without losing history.
-10. Draft approval updates only explicitly approved fields and rejects a stale snapshot.
-11. No worker changes `bh_activities` or publishes/unpublishes a listing.
-12. Tests run against disposable fixtures/MySQL only; staging workers remain disabled until the administrator explicitly starts acceptance testing.
+4. A populated field is not replaced by a search result.
+5. No result and unavailable search provider are distinct outcomes; neither creates a made-up value.
+6. An official page changing its telephone or social link creates a before/after finding with source evidence.
+7. A first successful website snapshot can suggest a missing telephone, description or structured opening time, but does not overwrite any populated field.
+8. Unrelated page changes do not create field-change alerts.
+9. Ambiguous timetable text does not become a proposed time.
+10. Timeouts, redirects to private/reserved addresses, TLS failures and oversized responses are blocked or classified as unable to verify.
+11. Repeated identical evidence is deduplicated without losing history.
+12. Draft approval updates only explicitly approved fields and rejects a stale snapshot.
+13. No worker changes `bh_activities` or publishes/unpublishes a listing.
+14. Tests run against disposable fixtures/MySQL only; staging workers remain disabled until the administrator explicitly starts acceptance testing.
 
 ## Delivery order
 
