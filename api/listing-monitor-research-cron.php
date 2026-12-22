@@ -50,7 +50,10 @@ try {
     $history = $db->prepare('INSERT INTO bh_listing_monitor_research_history(activity_id,finding_id,field_name,search_query,outcome,suggested_value,source_url,evidence) VALUES(?,?,?,?,?,?,?,?)');
     $existingSuggestion = $db->prepare("SELECT id FROM bh_listing_check_findings WHERE check_type='health' AND activity_id=? AND finding_type='web_research_suggestion' AND candidate_json=? LIMIT 1");
     $insertSuggestion = $db->prepare("INSERT INTO bh_listing_check_findings(check_type,activity_id,term_id,candidate_json,finding_type,confidence,source_url,checked_at,review_status) VALUES('health',?,NULL,?,'web_research_suggestion',?,?,NOW(),'new')");
-    $currentValue = $db->prepare('SELECT phone,contact_email,website,facebook_url,instagram_url,booking_url FROM bh_activities WHERE id=?');
+    $researchFields = array_values(array_unique(array_column($fieldMap,0)));
+    $researchFields = array_values(array_filter($researchFields,static fn($field)=>in_array($field,$columns,true)));
+    $currentValue = $db->prepare('SELECT '.implode(',',$researchFields).' FROM bh_activities WHERE id=?');
+    $recentResearch = $db->prepare('SELECT id FROM bh_listing_monitor_research_history WHERE activity_id=? AND field_name=? AND checked_at>DATE_SUB(NOW(),INTERVAL 7 DAY) LIMIT 1');
     $counts = ['processed'=>0,'suggestions'=>0,'no_result'=>0,'ambiguous'=>0,'errors'=>0];
 
     foreach ($items as $item) {
@@ -58,6 +61,13 @@ try {
         $activityId=(int)$item['activity_id']; $title=trim((string)$item['title']); $location=trim((string)($item['location']??''));
         [$field,$label]=$fieldMap[(string)$item['finding_type']];
         $query='';
+        if (!in_array($field,$researchFields,true)) {
+            $history->execute([$activityId,(int)$item['finding_id'],$field,'','field_unavailable',null,null,'This database does not contain the expected field; no suggestion was created.']);
+            $counts['processed']++;
+            continue;
+        }
+        $recentResearch->execute([$activityId,$field]);
+        if ($recentResearch->fetchColumn()) continue;
         try {
             $currentValue->execute([$activityId]); $current=$currentValue->fetch(PDO::FETCH_ASSOC)?:[];
             if (trim((string)($current[$field]??''))!=='') {
@@ -94,6 +104,8 @@ try {
                     parse_str((string)($parts['query']??''),$bp);$encoded=(string)($bp['u']??'');
                     if(str_starts_with($encoded,'a1')){$decoded=base64_decode(strtr(substr($encoded,2),'-_','+/'));if(is_string($decoded))$resultUrl=$decoded;}
                 }
+                $finalParts=parse_url($resultUrl);
+                if(!is_array($finalParts)||!in_array(strtolower((string)($finalParts['scheme']??'')),['http','https'],true)||empty($finalParts['host'])||isset($finalParts['user'])||isset($finalParts['pass']))continue;
                 $value=bh_lmr_extract_candidate($field,$resultUrl,$snippet);
                 if($value===null)continue;
                 if($chosen!==null&&$chosen['value']!==$value){$ambiguous=true;break;}
