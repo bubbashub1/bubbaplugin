@@ -30,6 +30,7 @@ $html = <<<'HTML'
 HTML;
 $extracted = bh_lmc_extract_page_fields($html, 'https://example.org/about');
 $fields = $extracted['fields'];
+$assert(bh_lmc_absolute_url('/bookings', 'https://example.org/about') === 'https://example.org/bookings', 'resolves root-relative links');
 fwrite(STDERR, print_r($fields, true));
 $assert(($fields['title'] ?? '') === 'Little Acorns Playgroup', 'extracts page title');
 $assert(($fields['description'] ?? '') === 'Friendly weekly toddler sessions in Exeter.', 'extracts metadata description');
