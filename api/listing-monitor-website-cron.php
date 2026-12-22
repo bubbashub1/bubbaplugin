@@ -112,13 +112,8 @@ try{
     $pageInsert->execute([$id,$url,$finalUrl,$contentHash,$capturedJson,json_encode($capturedEvidence,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE)]);
     if(is_array($prior)){
      $activityValues->execute([$id]);$live=$activityValues->fetch(PDO::FETCH_ASSOC)?:[];$changes=[];$evidenceByField=[];
-     foreach($captured as $field=>$value){
-      $old=trim((string)($prior[$field]??''));
-      if($old===''||strcasecmp(preg_replace('/\\s+/u',' ',$old)??$old,preg_replace('/\\s+/u',' ',$value)??$value)===0)continue;
-      $current=trim((string)($live[$field]??''));
-      if(strcasecmp($current,$value)===0)continue;
-      $changes[$field]=$value;$evidenceByField[$field]=$capturedEvidence[$field]??'Value extracted from the saved official website.';
-     }
+     $comparison=bh_lmc_compare_page_fields($prior,$captured,$live,$capturedEvidence);
+     $changes=$comparison['changes'];$evidenceByField=$comparison['evidence'];
      if($changes){
       $candidate=$changes+['evidence_by_field'=>$evidenceByField,'evidence_note'=>'The saved website now publishes different details from its previous checked snapshot. Compare each proposed field with the source before approval.','checked_url'=>$finalUrl,'checked_at'=>gmdate('c'),'source_kind'=>'saved_listing_website'];
       $candidateJson=json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);
