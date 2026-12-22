@@ -9,9 +9,10 @@ declare(strict_types=1);
  */
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__.'/listing-monitor-website-rules.php';
+require_once __DIR__.'/listing-monitor-content-rules.php';
 require_once __DIR__.'/db.php';
 $db=bh_mysql();
-$required=['bh_listing_checker_settings','bh_listing_check_findings','bh_listing_monitor_website_history','bh_activities'];
+$required=['bh_listing_checker_settings','bh_listing_check_findings','bh_listing_monitor_website_history','bh_listing_monitor_page_snapshots','bh_activities'];
 $exists=$db->prepare('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?');
 foreach($required as $table){$exists->execute([$table]);if(!(int)$exists->fetchColumn()){fwrite(STDERR,"Listing Monitor migration required: ".$table." is missing.\n");exit(2);}}
 $settings=[];foreach($db->query('SELECT setting_key,setting_value FROM bh_listing_checker_settings')->fetchAll(PDO::FETCH_ASSOC) as $row)$settings[$row['setting_key']]=$row['setting_value'];
@@ -83,6 +84,14 @@ try{
  $refresh=$db->prepare("UPDATE bh_listing_check_findings SET candidate_json=?,confidence=?,source_url=?,checked_at=NOW(),reviewed_at=IF(review_status='resolved',NULL,reviewed_at),review_status=IF(review_status='resolved','new',review_status) WHERE id=?");
  $resolve=$db->prepare("UPDATE bh_listing_check_findings SET review_status='resolved',reviewed_at=NOW() WHERE check_type='health' AND activity_id=? AND finding_type IN ('website_possible_closure','website_closure_indicated','website_temporary_closure','website_unable_to_verify') AND review_status IN ('new','follow_up')");
  $recent=$db->prepare('SELECT outcome FROM bh_listing_monitor_website_history WHERE activity_id=? AND website_url=? ORDER BY checked_at DESC,id DESC LIMIT 3');
+ $activityColumns=$db->query('SHOW COLUMNS FROM bh_activities')->fetchAll(PDO::FETCH_COLUMN);
+ $contentFields=array_values(array_filter(['description','phone','contact_email','facebook_url','instagram_url','booking_url'],static fn($field)=>in_array($field,$activityColumns,true)));
+ $activityValues=$contentFields?$db->prepare('SELECT '.implode(',',$contentFields).' FROM bh_activities WHERE id=?'):null;
+ $pageLatest=$db->prepare('SELECT extracted_fields FROM bh_listing_monitor_page_snapshots WHERE activity_id=? AND website_url=? ORDER BY id DESC LIMIT 1');
+ $pageInsert=$db->prepare('INSERT INTO bh_listing_monitor_page_snapshots(activity_id,website_url,final_url,outcome,content_hash,extracted_fields,evidence) VALUES(?,?,? ,\'captured\',?,?,?)');
+ $contentFind=$db->prepare("SELECT id FROM bh_listing_check_findings WHERE check_type='health' AND activity_id=? AND finding_type='website_content_change' AND review_status IN ('new','follow_up') ORDER BY id DESC LIMIT 1");
+ $contentInsert=$db->prepare("INSERT INTO bh_listing_check_findings(check_type,activity_id,term_id,candidate_json,finding_type,confidence,source_url,checked_at,review_status) VALUES('health',?,NULL,?,'website_content_change',80,?,NOW(),'new')");
+ $contentRefresh=$db->prepare("UPDATE bh_listing_check_findings SET candidate_json=?,confidence=80,source_url=?,checked_at=NOW() WHERE id=?");
  $counts=['healthy'=>0,'possible_closure'=>0,'closure_indicated'=>0,'temporary_closure'=>0,'unable_to_verify'=>0];
  $processed=0;
  foreach($items as $item){
@@ -90,6 +99,35 @@ try{
   $id=(int)$item['activity_id'];$url=trim((string)$item['website_url']);$status=null;$evidence='';$outcome='unable_to_verify';$finalUrl=$url;
   try{
    $result=bh_lm_fetch($url);$status=$result['status'];$finalUrl=$result['url'];$classification=bh_lm_classify_response($status,$result['body']);$outcome=$classification['outcome'];$evidence=$classification['evidence'];
+   if($status>=200&&$status<300&&$contentFields&&$activityValues){
+    $extracted=bh_lmc_extract_page_fields($result['body'],$finalUrl);
+    $captured=[];$capturedEvidence=[];
+    foreach($contentFields as $field){
+     $value=trim((string)($extracted['fields'][$field]??''));
+     if($value!==''){$captured[$field]=$value;$capturedEvidence[$field]=(string)($extracted['evidence'][$field]??'');}
+    }
+    $capturedJson=json_encode($captured,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);
+    $contentHash=hash('sha256',(string)$capturedJson);
+    $pageLatest->execute([$id,$url]);$priorRaw=$pageLatest->fetchColumn();$prior=is_string($priorRaw)?(json_decode($priorRaw,true)?:[]):null;
+    $pageInsert->execute([$id,$url,$finalUrl,$contentHash,$capturedJson,json_encode($capturedEvidence,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE)]);
+    if(is_array($prior)){
+     $activityValues->execute([$id]);$live=$activityValues->fetch(PDO::FETCH_ASSOC)?:[];$changes=[];$evidenceByField=[];
+     foreach($captured as $field=>$value){
+      $old=trim((string)($prior[$field]??''));
+      if($old===''||strcasecmp(preg_replace('/\\s+/u',' ',$old)??$old,preg_replace('/\\s+/u',' ',$value)??$value)===0)continue;
+      $current=trim((string)($live[$field]??''));
+      if(strcasecmp($current,$value)===0)continue;
+      $changes[$field]=$value;$evidenceByField[$field]=$capturedEvidence[$field]??'Value extracted from the saved official website.';
+     }
+     if($changes){
+      $candidate=$changes+['evidence_by_field'=>$evidenceByField,'evidence_note'=>'The saved website now publishes different details from its previous checked snapshot. Compare each proposed field with the source before approval.','checked_url'=>$finalUrl,'checked_at'=>gmdate('c'),'source_kind'=>'saved_listing_website'];
+      $candidateJson=json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);
+      $contentFind->execute([$id]);$existingContent=(int)($contentFind->fetchColumn()?:0);
+      if($existingContent)$contentRefresh->execute([$candidateJson,$finalUrl,$existingContent]);
+      else $contentInsert->execute([$id,$candidateJson,$finalUrl]);
+     }
+    }
+   }
   }catch(Throwable $e){$outcome='unable_to_verify';$evidence=substr($e->getMessage(),0,500);}
   $counts[$outcome]++;
   $recent->execute([$id,$url]);$previous=$recent->fetchAll(PDO::FETCH_COLUMN);
