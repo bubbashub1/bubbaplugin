@@ -152,6 +152,22 @@ try {
     $check('monitor settings can explicitly disable both workers again', $settingsReset['status'] === 200
         && ($storedControls['website_monitor_enabled'] ?? '') === '0'
         && ($storedControls['listing_research_enabled'] ?? '') === '0');
+    $db->exec('DROP TABLE bh_listing_monitor_research_history');
+    $blockedResearch = $request('', 'POST', ['action'=>'save_monitor_controls','controls'=>['website_monitor_enabled'=>false,'listing_research_enabled'=>true],'csrf'=>$settingsCsrf], $validSession, [], '/api/admin-listing-monitor-settings.php');
+    $researchStillOff = $db->query("SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='listing_research_enabled'")->fetchColumn();
+    $check('research cannot be enabled until its migration is installed', $blockedResearch['status'] === 409 && $researchStillOff === '0');
+    $researchMigration = file_get_contents($root . '/database/migrations/20261222_create_listing_monitor_research_history.sql');
+    if ($researchMigration === false) throw new RuntimeException('Could not reload research history migration.');
+    $db->exec($researchMigration);
+
+    $db->exec('DROP TABLE bh_listing_monitor_page_snapshots');
+    $blockedWebsite = $request('', 'POST', ['action'=>'save_monitor_controls','controls'=>['website_monitor_enabled'=>true,'listing_research_enabled'=>false],'csrf'=>$settingsCsrf], $validSession, [], '/api/admin-listing-monitor-settings.php');
+    $websiteStillOff = $db->query("SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='website_monitor_enabled'")->fetchColumn();
+    $check('website content checks cannot be enabled until the snapshot migration is installed', $blockedWebsite['status'] === 409 && $websiteStillOff === '0');
+    $snapshotMigration = file_get_contents($root . '/database/migrations/20261222_create_listing_monitor_page_snapshots.sql');
+    if ($snapshotMigration === false) throw new RuntimeException('Could not reload page snapshot migration.');
+    $db->exec($snapshotMigration);
+
 
     $detail = $request('?finding_id=' . $findingId, 'GET', null, $validSession);
     $check('finding review returns current and suggested listing fields', $detail['status'] === 200
