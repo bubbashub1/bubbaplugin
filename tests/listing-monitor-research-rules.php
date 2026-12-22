@@ -32,6 +32,5 @@ $assert(bh_lmr_extract_page_candidate('contact_phone','https://example.org/','<h
 $assert(bh_lmr_matches_activity_identity('Little Acorns Playgroup','Exeter','Little Acorns Playgroup Exeter','Welcome to Little Acorns in Exeter.'),'matches the organisation and locality on fetched page');
 $assert(!bh_lmr_matches_activity_identity('Little Acorns Playgroup','Exeter','Little Acorns Playgroup Plymouth','Welcome to Little Acorns in Plymouth.'),'rejects a same-name organisation in another town');
 $assert(!bh_lmr_matches_activity_identity('Little Acorns Playgroup','Exeter','Community Centre','Unrelated content'),'rejects a page without an organisation-name match');
-$assert(!bh_lmr_matches_activity_identity('Little Acorns Playgroup','Exeter','Community Centre','Unrelated content'),'does not let a matching search-result title substitute for page identity');
 
 echo "Listing Monitor fetched-page research tests passed: {$checks} checks.\n";
