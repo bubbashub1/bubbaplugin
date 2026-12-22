@@ -52,12 +52,25 @@ try {
   $controls=$input['controls']??[];
   if(!is_array($controls))bh_monitor_settings_reply(422,['ok'=>false,'error'=>'Monitor controls are invalid.']);
   $allowedControls=['website_monitor_enabled','listing_research_enabled'];
-  $save=$db->prepare('INSERT INTO bh_listing_checker_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)');
-  $saved=[];
+  $requested=[];
   foreach($allowedControls as $key){
    $raw=$controls[$key]??false;
    if(!is_bool($raw)&&!in_array($raw,[0,1,'0','1'],true))bh_monitor_settings_reply(422,['ok'=>false,'error'=>'Monitor control values must be true or false.']);
-   $value=($raw===true||$raw===1||$raw==='1')?'1':'0';
+   $requested[$key]=($raw===true||$raw===1||$raw==='1');
+  }
+  $requiredTables=['website_monitor_enabled'=>['bh_listing_monitor_website_history','bh_listing_monitor_page_snapshots'],'listing_research_enabled'=>['bh_listing_monitor_research_history']];
+  $tableCheck=$db->prepare('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?');
+  foreach($requested as $key=>$enabled){
+   if(!$enabled)continue;
+   foreach($requiredTables[$key] as $table){
+    $tableCheck->execute([$table]);
+    if(!(int)$tableCheck->fetchColumn())bh_monitor_settings_reply(409,['ok'=>false,'error'=>'The required Listing Monitor database migration is not installed yet. Apply the staging migrations before enabling this worker.']);
+   }
+  }
+  $save=$db->prepare('INSERT INTO bh_listing_checker_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)');
+  $saved=[];
+  foreach($allowedControls as $key){
+   $value=$requested[$key]?'1':'0';
    $save->execute([$key,$value]);$saved[$key]=$value;
   }
   bh_monitor_settings_reply(200,['ok'=>true,'monitor_controls'=>$saved,'message'=>'Monitor controls saved. Worker scheduling is managed separately by the server.']);
