@@ -1,0 +1,31 @@
+name: Listing Monitor research and content checks
+
+on:
+  push:
+    branches:
+      - feature/listing-monitor-research-and-content
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  extraction:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: dom, mbstring
+          coverage: none
+      - name: Lint extraction rules and tests
+        run: |
+          php -l api/listing-monitor-content-rules.php
+          php -l tests/listing-monitor-content-rules.php
+      - name: Run offline extraction tests
+        run: php tests/listing-monitor-content-rules.php
