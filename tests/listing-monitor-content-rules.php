@@ -74,6 +74,14 @@ $assert(($comparison['changes']['description'] ?? '') === 'New description', 'de
 $assert(($comparison['changes']['contact_email'] ?? '') === 'new@example.org', 'detects a changed source email');
 $assert(!isset($comparison['changes']['phone']), 'ignores unchanged source fields');
 $assert(isset($comparison['evidence']['contact_email']), 'retains field-specific change evidence');
+
+$addedField = bh_lmc_compare_page_fields(
+    ['phone'=>''],
+    ['phone'=>'01392 654321'],
+    ['phone'=>'']
+);
+$assert(($addedField['changes']['phone'] ?? '') === '01392 654321', 'detects a newly added source field after the baseline snapshot');
+
 $alreadyCurrent = bh_lmc_compare_page_fields(
     ['phone'=>'01392 123456'],
     ['phone'=>'01392 654321'],
