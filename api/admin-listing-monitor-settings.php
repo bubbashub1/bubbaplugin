@@ -33,7 +33,11 @@ try {
   $excluded=is_string($raw)?json_decode($raw,true):[];
   if(!is_array($excluded)) $excluded=[];
   $excluded=array_values(array_intersect($allowedFields,$excluded));
-  bh_monitor_settings_reply(200,['ok'=>true,'csrf'=>$_SESSION['bh_listing_monitor_settings_csrf'],'excluded_fields'=>$excluded,'available_fields'=>$allowedFields]);
+  $controlStmt=$db->prepare('SELECT setting_key,setting_value FROM bh_listing_checker_settings WHERE setting_key IN (?,?)');
+  $controlStmt->execute(['website_monitor_enabled','listing_research_enabled']);
+  $controls=['website_monitor_enabled'=>'0','listing_research_enabled'=>'0'];
+  foreach($controlStmt->fetchAll(PDO::FETCH_KEY_PAIR) as $key=>$value)$controls[$key]=(string)$value;
+  bh_monitor_settings_reply(200,['ok'=>true,'csrf'=>$_SESSION['bh_listing_monitor_settings_csrf'],'excluded_fields'=>$excluded,'available_fields'=>$allowedFields,'monitor_controls'=>$controls]);
  }
  if(($_SERVER['REQUEST_METHOD']??'GET')!=='POST') bh_monitor_settings_reply(405,['ok'=>false,'error'=>'Method not allowed.']);
  $origin=(string)($_SERVER['HTTP_ORIGIN']??'');
@@ -44,6 +48,18 @@ try {
  $input=json_decode((string)file_get_contents('php://input'),true);
  if(!is_array($input)) bh_monitor_settings_reply(400,['ok'=>false,'error'=>'Invalid JSON.']);
  if(!hash_equals((string)($_SESSION['bh_listing_monitor_settings_csrf']??''),(string)($input['csrf']??''))) bh_monitor_settings_reply(403,['ok'=>false,'error'=>'Security check failed. Refresh the page and try again.']);
+ if(($input['action']??'')==='save_monitor_controls'){
+  $controls=$input['controls']??[];
+  if(!is_array($controls))bh_monitor_settings_reply(422,['ok'=>false,'error'=>'Monitor controls are invalid.']);
+  $allowedControls=['website_monitor_enabled','listing_research_enabled'];
+  $save=$db->prepare('INSERT INTO bh_listing_checker_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)');
+  $saved=[];
+  foreach($allowedControls as $key){
+   $value=!empty($controls[$key])?'1':'0';
+   $save->execute([$key,$value]);$saved[$key]=$value;
+  }
+  bh_monitor_settings_reply(200,['ok'=>true,'monitor_controls'=>$saved,'message'=>'Monitor controls saved. Worker scheduling is managed separately by the server.']);
+ }
  if(($input['action']??'')!=='save_completeness') bh_monitor_settings_reply(422,['ok'=>false,'error'=>'Unknown settings action.']);
  $excluded=$input['excluded_fields']??null;
  if(!is_array($excluded)) bh_monitor_settings_reply(422,['ok'=>false,'error'=>'Choose which fields to exclude.']);
