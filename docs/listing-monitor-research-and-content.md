@@ -30,14 +30,14 @@ For an existing activity with a missing field:
 - If no usable value is found, record that research was attempted and leave the field blank; do not invent a value.
 - Avoid image suggestions in this workstream. Images need separate rights/permission review.
 
-Initial supported fields should be telephone, email, website, Facebook, Instagram and booking link. Descriptions, prices and opening/session times need stronger page-level evidence and are handled by the content workstream rather than guessed from short snippets.
+Initial web-search fields should be telephone, email, website, Facebook, Instagram and booking link. The saved-site content workstream also compares meta descriptions and explicit schema.org opening-hours/event-schedule data. Prices, age ranges and unstructured timetable text remain out of scope until stronger extraction rules and fixtures exist.
 
 ## Workstream B — official website content comparison
 
 Use the website already saved on the listing as the source of record for this first pass. Do not silently replace the source website with a third-party directory.
 
 - Fetch the existing website using the same hardened URL/redirect/public-IP/TLS/timeout/response-size rules as the current website checker.
-- Extract only fields that can be identified with reasonable confidence: page title, meta description, visible telephone/email, official Facebook/Instagram links, booking/timetable links, and clearly labelled opening/session information where present.
+- Extract only fields that can be identified with reasonable confidence: page title, meta description, visible telephone/email, official Facebook/Instagram links, booking/timetable links, and clearly labelled opening/session information where present. Structured schema.org opening-hours and event-schedule fields are preferred for timing suggestions; ambiguous free text is not inferred.
 - Keep a dated snapshot and content hash so the next check can identify a change rather than merely report the same content repeatedly.
 - Compare extracted values with the current listing values. A changed source value becomes a finding with before/after values, source URL and a short evidence excerpt.
 - Do not infer a changed price, opening time, session time, age range or closure from ambiguous text.
