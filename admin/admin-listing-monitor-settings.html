@@ -34,12 +34,22 @@
 <p class="bh-muted">Optional fields preset: Facebook and Instagram. You can change these selections at any time.</p>
 </section>
 <section class="bh-panel">
+<h2>Monitoring workers</h2>
+<p class="bh-muted">These switches control whether the server-side workers are allowed to process listings. They do not create or change a server cron schedule. Keep them off until staging checks are complete.</p>
+<div class="bh-fields">
+<label class="bh-field"><input type="checkbox" id="websiteMonitorEnabled"><span><strong>Check saved website details</strong><small>Check website availability and compare extracted contact details, descriptions and booking links with the previous saved snapshot. A first check establishes a baseline.</small></span></label>
+<label class="bh-field"><input type="checkbox" id="listingResearchEnabled"><span><strong>Search the web for missing contact details</strong><small>Search for missing telephone, email, website, Facebook, Instagram and booking links. Search results are suggestions with source evidence, not confirmed facts.</small></span></label>
+</div>
+<div class="bh-setting-actions"><button class="button button-primary" id="saveMonitorControls" type="button" disabled>Save monitor controls</button></div>
+<p class="bh-muted">Neither worker changes a public listing. Every suggestion still needs your review and explicit approval. Research and website checks remain off by default.</p>
+</section>
+<section class="bh-panel">
 <h2>Monitor safety</h2>
 <ul class="bh-muted">
 <li>Checks and reports are advisory; they do not change public listings.</li>
 <li>Suggested edits require your review and explicit approval.</li>
 <li>A website error is not treated as proof that a business has closed.</li>
-<li>Automatic monitoring and scheduled research remain off while testing is in progress.</li>
+<li>Workers are disabled by default. These switches do not create a server cron schedule; scheduling is configured separately.</li>
 </ul>
 </section>
 </main>
@@ -63,6 +73,7 @@
  ];
  const $=id=>document.getElementById(id);
  let csrf='';
+ let monitorControls={website_monitor_enabled:'0',listing_research_enabled:'0'};
  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  function status(message,error=false){$('settingsStatus').textContent=message;$('settingsStatus').className='bh-status'+(error?' error':'');}
  function draw(excluded){
@@ -77,7 +88,7 @@
   return data;
  }
  async function load(){
-  try{const data=await request();csrf=data.csrf||'';draw(data.excluded_fields||[]);status('Settings loaded. Changes are not saved until you select Save settings.');}
+  try{const data=await request();csrf=data.csrf||'';draw(data.excluded_fields||[]);monitorControls=data.monitor_controls||monitorControls;$('websiteMonitorEnabled').checked=monitorControls.website_monitor_enabled==='1';$('listingResearchEnabled').checked=monitorControls.listing_research_enabled==='1';$('saveMonitorControls').disabled=false;status('Settings loaded. Changes are not saved until you select Save settings.');}
   catch(error){status(error.message,true);}
  }
  $('saveCompleteness').addEventListener('click',async()=>{
@@ -86,6 +97,15 @@
   try{await request({action:'save_completeness',excluded_fields:excluded});status('Completeness settings saved. The next health report will use these fields.');}
   catch(error){status(error.message,true);}
   finally{$('saveCompleteness').disabled=false;}
+ });
+ $('saveMonitorControls').addEventListener('click',async()=>{
+  const controls={website_monitor_enabled:$('websiteMonitorEnabled').checked,listing_research_enabled:$('listingResearchEnabled').checked};
+  const enabling=(controls.website_monitor_enabled&&monitorControls.website_monitor_enabled!=='1')||(controls.listing_research_enabled&&monitorControls.listing_research_enabled!=='1');
+  if(enabling&&!window.confirm('Enable the selected Listing Monitor workers? They will only run if a server cron schedule is configured. They do not change public listings, but will add private findings for your review.'))return;
+  $('saveMonitorControls').disabled=true;
+  try{const data=await request({action:'save_monitor_controls',controls});monitorControls=data.monitor_controls||monitorControls;status(data.message||'Monitor controls saved.');}
+  catch(error){status(error.message,true);}
+  finally{$('saveMonitorControls').disabled=false;}
  });
  $('selectAll').addEventListener('click',()=>{document.querySelectorAll('[data-field]').forEach(input=>input.checked=true);status('All fields are included. Select Save settings to keep this change.');});
  $('optionalOnly').addEventListener('click',()=>{document.querySelectorAll('[data-field]').forEach(input=>input.checked=!['Facebook','Instagram'].includes(input.dataset.field));status('Facebook and Instagram are excluded. Select Save settings to keep this change.');});
