@@ -1,0 +1,51 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__ . '/../api/listing-monitor-content-rules.php';
+
+$checks = 0;
+$assert = static function (bool $condition, string $message) use (&$checks): void {
+    $checks++;
+    if (!$condition) {
+        fwrite(STDERR, "FAIL: {$message}\n");
+        exit(1);
+    }
+};
+
+if (!class_exists(DOMDocument::class)) {
+    fwrite(STDERR, "DOM extension is required for Listing Monitor content-rule tests.\n");
+    exit(2);
+}
+$html = <<<'HTML'
+<!doctype html><html><head>
+<title>Little Acorns Playgroup</title>
+<meta name="description" content="Friendly weekly toddler sessions in Exeter.">
+</head><body>
+<a href="tel:01392 123456">Call us</a>
+<a href="mailto:hello@example.org">Email</a>
+<a href="https://www.facebook.com/littleacorns">Facebook</a>
+<a href="https://www.instagram.com/littleacorns/">Instagram</a>
+<a href="/bookings">Book a place</a>
+<a href="javascript:alert(1)">Ignore</a>
+</body></html>
+HTML;
+$extracted = bh_lmc_extract_page_fields($html, 'https://example.org/about');
+$fields = $extracted['fields'];
+$assert(($fields['title'] ?? '') === 'Little Acorns Playgroup', 'extracts page title');
+$assert(($fields['description'] ?? '') === 'Friendly weekly toddler sessions in Exeter.', 'extracts metadata description');
+$assert(($fields['phone'] ?? '') === '01392 123456', 'extracts explicit telephone link');
+$assert(($fields['contact_email'] ?? '') === 'hello@example.org', 'extracts explicit email link');
+$assert(($fields['facebook_url'] ?? '') === 'https://www.facebook.com/littleacorns', 'extracts Facebook link');
+$assert(($fields['instagram_url'] ?? '') === 'https://www.instagram.com/littleacorns/', 'extracts Instagram link');
+$assert(($fields['booking_url'] ?? '') === 'https://example.org/bookings', 'resolves relative booking link');
+$assert(isset($extracted['evidence']['phone']), 'retains evidence for extracted phone');
+
+$ambiguous = '<html><body><a href="tel:01234 567890">Call</a><a href="tel:09876 543210">Phone</a></body></html>';
+$ambiguousFields = bh_lmc_extract_page_fields($ambiguous, 'https://example.org/');
+$assert(!isset($ambiguousFields['fields']['phone']), 'does not choose between conflicting telephone links');
+
+$empty = bh_lmc_extract_page_fields('', 'https://example.org/');
+$assert($empty['fields'] === [], 'empty page returns no suggestions');
+$assert(bh_lmc_absolute_url('javascript:alert(1)', 'https://example.org/') === null, 'rejects script URLs');
+$assert(bh_lmc_absolute_url('https://user:pass@example.org/', 'https://example.org/') === null, 'rejects credential-bearing URLs');
+
+echo "Listing Monitor content extraction tests passed: {$checks} checks.\n";
