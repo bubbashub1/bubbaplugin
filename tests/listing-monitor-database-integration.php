@@ -51,7 +51,7 @@ $activityFields = [
     'facebook_url' => 'VARCHAR(1000) NULL',
     'instagram_url' => 'VARCHAR(1000) NULL',
     'contact_email' => 'VARCHAR(255) NULL',
-    'phone' => 'VARCHAR(100) NULL',
+    'contact_phone' => 'VARCHAR(100) NULL',
     'town' => 'VARCHAR(190) NULL',
     'region' => 'VARCHAR(190) NULL',
     'postcode' => 'VARCHAR(30) NULL',
@@ -101,7 +101,7 @@ $check('website history accepts repeated private check records', (int)$db->query
 $history->execute([$activityId, $originalWebsite, 'unable_to_verify', 503, 'Temporary server error']);
 $check('website history appends a second check without a separate state table', (int)$db->query('SELECT COUNT(*) FROM bh_listing_monitor_website_history')->fetchColumn() === 2);
 $pageSnapshot=$db->prepare("INSERT INTO bh_listing_monitor_page_snapshots(activity_id,website_url,final_url,outcome,content_hash,extracted_fields,evidence) VALUES(?,?,?,'captured',?,?,?)");
-$pageSnapshot->execute([$activityId,$originalWebsite,$originalWebsite,hash('sha256','{}'),json_encode(['phone'=>'01392 123456']),json_encode(['phone'=>'Telephone link: 01392 123456'])]);
+$pageSnapshot->execute([$activityId,$originalWebsite,$originalWebsite,hash('sha256','{}'),json_encode(['contact_phone'=>'01392 123456']),json_encode(['contact_phone'=>'Telephone link: 01392 123456'])]);
 $check('page content snapshot stores extracted values and evidence separately from uptime history',(int)$db->query('SELECT COUNT(*) FROM bh_listing_monitor_page_snapshots')->fetchColumn()===1);
 
 $insertFinding = $db->prepare("INSERT INTO bh_listing_check_findings(check_type,activity_id,candidate_json,finding_type,confidence,source_url,checked_at,review_status) VALUES('health',?,?,?,?,?,NOW(),'new')");
@@ -109,7 +109,7 @@ $insertFinding->execute([$activityId, json_encode(['website' => $originalWebsite
 $findingId = (int)$db->lastInsertId();
 $check('website finding insert accepts existing findings schema', $findingId > 0);
 $researchHistory=$db->prepare('INSERT INTO bh_listing_monitor_research_history(activity_id,finding_id,field_name,search_query,outcome,suggested_value,source_url,evidence) VALUES(?,?,?,?,?,?,?,?)');
-$researchHistory->execute([$activityId,$findingId,'phone','Test activity Exeter telephone','candidate_found','01392 123456',$originalWebsite,'Search snippet evidence']);
+$researchHistory->execute([$activityId,$findingId,'contact_phone','Test activity Exeter telephone','candidate_found','01392 123456',$originalWebsite,'Search snippet evidence']);
 $check('private web research history stores field-specific query, candidate and source evidence',(int)$db->query('SELECT COUNT(*) FROM bh_listing_monitor_research_history')->fetchColumn()===1);
 
 $find = $db->prepare("SELECT id,candidate_json FROM bh_listing_check_findings WHERE check_type='health' AND activity_id=? AND finding_type=? ORDER BY id DESC LIMIT 1");
