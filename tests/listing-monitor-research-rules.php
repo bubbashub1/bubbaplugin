@@ -29,8 +29,9 @@ $assert(($booking['value']??'')==='https://example.org/bookings','extracts and r
 $website=bh_lmr_extract_page_candidate('website','https://littleacorns.example/','<html><head><title>Little Acorns Playgroup Exeter</title></head><body>Little Acorns Playgroup Exeter</body></html>');
 $assert(($website['value']??'')==='https://littleacorns.example/','uses the successfully fetched page as a website candidate');
 $assert(bh_lmr_extract_page_candidate('contact_phone','https://example.org/','<html><body>No contact details here</body></html>')===null,'does not create a value when fetched page has no explicit phone');
-$assert(bh_lmr_matches_activity_identity('Little Acorns Playgroup','Exeter','Little Acorns Playgroup Exeter','Welcome to Little Acorns in Exeter.','https://example.org/'),'matches the organisation and locality on fetched page');
-$assert(!bh_lmr_matches_activity_identity('Little Acorns Playgroup','Exeter','Little Acorns Playgroup Plymouth','Welcome to Little Acorns in Plymouth.','https://example.org/'),'rejects a same-name organisation in another town');
-$assert(!bh_lmr_matches_activity_identity('Little Acorns Playgroup','Exeter','Community Centre','Unrelated content','https://example.org/'),'rejects a page without an organisation-name match');
+$assert(bh_lmr_matches_activity_identity('Little Acorns Playgroup','Exeter','Little Acorns Playgroup Exeter','Welcome to Little Acorns in Exeter.'),'matches the organisation and locality on fetched page');
+$assert(!bh_lmr_matches_activity_identity('Little Acorns Playgroup','Exeter','Little Acorns Playgroup Plymouth','Welcome to Little Acorns in Plymouth.'),'rejects a same-name organisation in another town');
+$assert(!bh_lmr_matches_activity_identity('Little Acorns Playgroup','Exeter','Community Centre','Unrelated content'),'rejects a page without an organisation-name match');
+$assert(!bh_lmr_matches_activity_identity('Little Acorns Playgroup','Exeter','Community Centre','Unrelated content'),'does not let a matching search-result title substitute for page identity');
 
 echo "Listing Monitor fetched-page research tests passed: {$checks} checks.\n";
