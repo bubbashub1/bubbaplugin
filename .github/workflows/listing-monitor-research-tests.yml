@@ -29,6 +29,7 @@ jobs:
           php -l api/listing-monitor-content-rules.php
           php -l tests/listing-monitor-content-rules.php
           php -l api/listing-monitor-research-cron.php
+          php -l api/listing-monitor-website-cron.php
       - name: Verify research worker safety boundaries
         run: |
           grep -q "PHP_SAPI !== 'cli'" api/listing-monitor-research-cron.php
@@ -37,5 +38,8 @@ jobs:
           ! grep -Eq "UPDATE[[:space:]]+bh_activities|DELETE[[:space:]]+FROM[[:space:]]+bh_activities" api/listing-monitor-research-cron.php
           grep -q "CURLOPT_FOLLOWLOCATION=>false" api/listing-monitor-research-cron.php
           grep -q "CURLOPT_SSL_VERIFYPEER=>true" api/listing-monitor-research-cron.php
+          grep -q "bh_listing_monitor_page_snapshots" api/listing-monitor-website-cron.php
+          grep -q "bh_lmc_extract_page_fields" api/listing-monitor-website-cron.php
+          ! grep -Eq "UPDATE[[:space:]]+bh_activities|DELETE[[:space:]]+FROM[[:space:]]+bh_activities" api/listing-monitor-website-cron.php
       - name: Run offline extraction tests
         run: php tests/listing-monitor-content-rules.php
