@@ -95,11 +95,15 @@ try{
       if(isset($suggested[$field]))continue;
       $sourceIndex=(int)($candidate['source_index']??-1);$aiSource=$aiSources[$sourceIndex]??null;
       if(!is_array($aiSource))continue;
+      $aiValue=trim((string)($candidate['value']??''));
+      if($field==='contact_email'&&!filter_var($aiValue,FILTER_VALIDATE_EMAIL))continue;
+      if($field==='contact_phone'&&!$validUkPhone($aiValue))continue;
+      if($field==='postcode'&&!preg_match('/^(?:GIR 0AA|[A-Z]{1,2}[0-9][A-Z0-9]?\\s*[0-9][A-Z]{2})$/i',$aiValue))continue;
       $hostMatches=!empty($aiSource['host_matches_identity']);
       $confidence=bh_research_evidence_confidence((string)$field,$hostMatches);
       if($confidence<1)continue;
       $suggested[$field]=[
-       'value'=>substr((string)$candidate['value'],0,1200),
+       'value'=>substr($aiValue,0,1200),
        'source_url'=>(string)$aiSource['url'],
        'evidence'=>'AI extracted this exact value from the cited page text: '.substr((string)$candidate['evidence_quote'],0,500),
        'confidence'=>$confidence,
