@@ -86,10 +86,11 @@ try{
     $sources[]=['url'=>$source,'title'=>$pageTitle,'snippet'=>substr($meta,0,500),'identity_match'=>true];
     $aiSources[]=['url'=>$source,'title'=>$pageTitle,'excerpt'=>substr($text,0,3000),'host_matches_identity'=>$hostMatches];
    }
-   if($aiEnabled && $aiStatus==='ready' && $aiCalls<3 && $aiSources && $requests<$requestLimit){
+   $aiEligibleFields=array_values(array_diff(array_intersect(['description','age_range','contact_email','contact_phone','category','town','postcode'],$item['fields']),array_keys($suggested)));
+   if($aiEnabled && $aiStatus==='ready' && $aiCalls<3 && $aiSources && $aiEligibleFields && $requests<$requestLimit){
     $aiCalls++;$requests++;
     try{
-     $aiResult=bh_research_ai_analyse($row,$item['fields'],$aiSources);
+     $aiResult=bh_research_ai_analyse($row,$aiEligibleFields,$aiSources);
      foreach($aiResult as $field=>$candidate){
       if(isset($suggested[$field]))continue;
       $sourceIndex=(int)($candidate['source_index']??-1);$aiSource=$aiSources[$sourceIndex]??null;
