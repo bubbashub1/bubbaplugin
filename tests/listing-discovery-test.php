@@ -60,6 +60,12 @@ $sameHostCandidate = [
 ];
 $sameHostMatch = bh_discovery_compare_candidates($baseCandidate, $sameHostCandidate);
 $assert(($sameHostMatch['match_type'] ?? '') === 'same_website', 'same organiser on another path and www hostname is flagged');
+
+$multiNameCandidate = $sameHostCandidate;
+$multiNameCandidate['verification']['schema_names'] = ['Baby Sensory Southampton', 'Little Explorers'];
+$multiNameMatch = bh_discovery_compare_candidates($baseCandidate, $multiNameCandidate);
+$assert(($multiNameMatch['match_type'] ?? '') === 'same_website', 'distinct JSON-LD event and organiser names are compared independently');
+
 $crossDomainCandidate = [
     'title' => 'Little Explorers Southampton',
     'canonical_website' => 'https://little-explorers-classes.example/',
