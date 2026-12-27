@@ -78,6 +78,8 @@ try{
       $verification['fetch_status']='parser_unavailable';$verificationSkipped++;
      }elseif(strtolower((string)parse_url($source,PHP_URL_SCHEME))!=='https'){
       $verification['fetch_status']='https_required';$verification['assessment_note']='The result is not HTTPS. The checker does not downgrade to plain HTTP.';$verificationSkipped++;
+     }elseif(microtime(true)>$deadline){
+      $verification['fetch_status']='runtime_budget_exhausted';$verificationSkipped++;
      }elseif($verificationRequestsMade >= $verificationRequestLimit){
       $verification['fetch_status']='budget_exhausted';$verificationSkipped++;
      }elseif($verifiedThisQuery>=2){
