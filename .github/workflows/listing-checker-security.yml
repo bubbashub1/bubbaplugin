@@ -105,6 +105,8 @@ jobs:
           grep -q "HTTP_ORIGIN" api/admin-listing-checker-settings.php
           grep -q "CONTENT_LENGTH" api/admin-listing-checker-settings.php
           grep -q "bh_admin_authenticated" api/admin-listing-review.php
+          grep -q "Search query:" admin/admin-listing-review.html
+          grep -q "query_variant" admin/admin-listing-review.html
           grep -q "hash_equals" api/admin-listing-review.php
           grep -q "HTTP_ORIGIN" api/admin-listing-review.php
           grep -q "CONTENT_LENGTH" api/admin-listing-review.php
