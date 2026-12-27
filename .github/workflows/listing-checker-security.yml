@@ -119,6 +119,11 @@ jobs:
           grep -q "PHP_SAPI !== 'cli'" api/listing-checker-research-cron.php
           grep -q "bh_safe_https_fetch" api/listing-checker-research-cron.php
           grep -q "bh_research_page_matches_identity" api/listing-checker-research-cron.php
+          grep -q "bh_research_build_queries" api/listing-checker-research-cron.php
+          grep -q "bh_research_extract_page_evidence" api/listing-checker-research-cron.php
+          grep -q "bh_research_normalise_https_link" api/listing-checker-research-cron.php
+          grep -q "search_requests" api/listing-checker-research-cron.php
+          grep -q "pages_matching_identity" api/listing-checker-research-cron.php
           grep -q "bh_research_ai_analyse" api/listing-checker-research-cron.php
           grep -q "research_ai_enabled" api/listing-checker-research-cron.php
           grep -q "getenv('OPENAI_API_KEY')" api/lib/research-ai.php
