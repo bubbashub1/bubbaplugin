@@ -54,7 +54,7 @@ try{
  $validUkPhone=static function(string $raw): bool{$digits=preg_replace('/\\D+/','',$raw)??'';if(str_starts_with($digits,'0044'))$digits='0'.substr($digits,4);elseif(str_starts_with($digits,'44')&&strlen($digits)>=11)$digits='0'.substr($digits,2);if(strlen($digits)<10||strlen($digits)>11||!preg_match('/^0[1235789]/',$digits)||preg_match('/^(\\d)\\1+$/',$digits))return false;return true;};
  $blockedHosts=['facebook.com','www.facebook.com','m.facebook.com','secure.facebook.com','instagram.com','www.instagram.com','babycentre.co.uk','www.babycentre.co.uk','visitcornwall.com','www.visitcornwall.com','bing.com','www.bing.com','google.com','www.google.com','yell.com','www.yell.com','cylex-uk.co.uk','thomsonlocal.com','192.com','netmums.com','www.netmums.com','tripadvisor.co.uk','www.tripadvisor.co.uk','tripadvisor.com','daynurseries.co.uk','www.daynurseries.co.uk','childcare.co.uk','www.childcare.co.uk','whatson4kids.co.uk','www.whatson4kids.co.uk','mumsnet.com','www.mumsnet.com'];
  $fetch=static fn(string $url,int $cap=1048576): string=>bh_safe_https_fetch($url,$cap);
- $processed=0;$suggestions=0;$requests=0;$errors=0;$aiCalls=0;$aiSuggestions=0;$aiErrors=0;
+ $processed=0;$suggestions=0;$requests=0;$searchRequests=0;$pagesFetched=0;$pagesMatched=0;$errors=0;$aiCalls=0;$aiSuggestions=0;$aiErrors=0;
  $aiStatus=!$aiEnabled?'disabled':(bh_research_ai_is_configured()?'ready':'missing_api_key');
  foreach($missing as $item){if(microtime(true)>$deadline||$requests >= $requestLimit)break;$row=$item['row'];$aid=(int)$row['id'];$title=trim((string)($row['title']??''));if($title==='')continue;
   try{
@@ -63,7 +63,7 @@ try{
    foreach($queries as $searchQuery){
     if($requests >= $requestLimit||microtime(true)>$deadline)break;
     $rss='https://www.bing.com/search?format=rss&q='.rawurlencode($searchQuery);
-    $xmlText=$fetch($rss,1048576);$requests++;if($xmlText==='')continue;
+    $xmlText=$fetch($rss,1048576);$requests++;$searchRequests++;if($xmlText==='')continue;
     libxml_use_internal_errors(true);$xml=simplexml_load_string($xmlText,'SimpleXMLElement',LIBXML_NONET|LIBXML_NOCDATA);libxml_clear_errors();
     if(!$xml||!isset($xml->channel->item))continue;
     foreach($xml->channel->item as $entry){
@@ -75,12 +75,12 @@ try{
    }
    if(!$searchEntries)continue;
    $suggested=[];$sources=[];$aiSources=[];$resultCount=0;$aiSuggestionsForActivity=0;$identity=bh_research_identity_tokens($row);
-   foreach($searchEntries as $searchResult){if($resultCount>=4||$requests >= $requestLimit||microtime(true)>$deadline)break;$entry=$searchResult['entry'];$source=trim((string)$entry->link);if(!bh_safe_fetch_url_is_allowed($source))continue;$html=$fetch($source);$requests++;if($html==='')continue;$resultCount++;
+   foreach($searchEntries as $searchResult){if($resultCount>=4||$requests >= $requestLimit||microtime(true)>$deadline)break;$entry=$searchResult['entry'];$source=trim((string)$entry->link);if(!bh_safe_fetch_url_is_allowed($source))continue;$html=$fetch($source);$requests++;if($html==='')continue;$pagesFetched++;$resultCount++;
     $page=bh_research_extract_page_evidence($html);$pageTitle=$page['title'];$meta=$page['description'];$text=$page['text'];
     $dom=new DOMDocument();@$dom->loadHTML($html,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING);$xp=new DOMXPath($dom);
     $host=strtolower((string)parse_url($source,PHP_URL_HOST));$hostBlocked=false;
     foreach($blockedHosts as $blockedHost){if($host===$blockedHost||str_ends_with($host,'.'.$blockedHost)){$hostBlocked=true;break;}}
-    $pageMatches=bh_research_page_matches_identity($pageTitle,$meta,$identity)&&!$hostBlocked;if(!$pageMatches)continue;$hostMatches=bh_research_host_matches_identity($host,$identity);
+    $pageMatches=bh_research_page_matches_identity($pageTitle,$meta,$identity)&&!$hostBlocked;if(!$pageMatches)continue;$pagesMatched++;$hostMatches=bh_research_host_matches_identity($host,$identity);
    $propose=static function(string $field,string $value,string $url,string $reason)use(&$suggested,$hostMatches):void{$value=trim($value);if($value===''||isset($suggested[$field]))return;$confidence=bh_research_evidence_confidence($field,$hostMatches);if($confidence===0)return;$suggested[$field]=['value'=>substr($value,0,1200),'source_url'=>$url,'evidence'=>$reason,'confidence'=>$confidence,'source_type'=>$hostMatches?'likely_organiser_domain':'matching_third_party_page'];};
     if($hostMatches&&in_array('website',$item['fields'],true))$propose('website','https://'.$host.'/',$source,'Likely organiser domain matched distinctive organisation/activity wording; inspect the linked source before approval.');
     if($pageMatches&&in_array('description',$item['fields'],true)&&$meta!=='')$propose('description',$meta,$source,'Page metadata description; check that it describes this activity.');
@@ -134,7 +134,7 @@ try{
    $suggestions++;$processed++;
   }catch(Throwable $e){$errors++;error_log('Missing-information research activity '.$aid.': '.$e->getMessage());}
  }
- $summary=json_encode(['listings_considered'=>count($missing),'processed'=>$processed,'suggestions_saved'=>$suggestions,'external_requests'=>$requests,'errors'=>$errors,'ai_enabled'=>$aiEnabled,'ai_status'=>$aiStatus,'ai_calls'=>$aiCalls,'ai_suggestions'=>$aiSuggestions,'ai_errors'=>$aiErrors,'remaining_limit'=>$requestLimit-$requests]);
+ $summary=json_encode(['listings_considered'=>count($missing),'processed'=>$processed,'suggestions_saved'=>$suggestions,'external_requests'=>$requests,'search_requests'=>$searchRequests,'pages_fetched'=>$pagesFetched,'pages_matching_identity'=>$pagesMatched,'errors'=>$errors,'ai_enabled'=>$aiEnabled,'ai_status'=>$aiStatus,'ai_calls'=>$aiCalls,'ai_suggestions'=>$aiSuggestions,'ai_errors'=>$aiErrors,'remaining_limit'=>$requestLimit-$requests]);
  $finish=$db->prepare("UPDATE bh_listing_check_runs SET status='completed',finished_at=NOW(),processed_count=?,error_count=?,summary_json=? WHERE id=?");$finish->execute([$processed,$errors,$summary,$runId]);$stamp=$db->prepare("INSERT INTO bh_listing_checker_settings(setting_key,setting_value) VALUES('research_last_run_at',?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)");$stamp->execute([$now->format('Y-m-d H:i:s')]);echo $summary."\n";
 }catch(Throwable $e){if($runId){$u=$db->prepare("UPDATE bh_listing_check_runs SET status='failed',finished_at=NOW(),summary_json=? WHERE id=?");$u->execute([json_encode(['error'=>$e->getMessage()]),$runId]);}error_log('Missing-information research worker: '.$e->getMessage());fwrite(STDERR,"Research worker failed; see PHP error log\n");exit(1);}
 finally{$db->query("SELECT RELEASE_LOCK('bh_listing_missing_research')");}
