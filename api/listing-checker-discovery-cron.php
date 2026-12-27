@@ -37,7 +37,7 @@ try{
  if(!$terms){$summary=json_encode(['processed'=>0,'candidates'=>0,'errors'=>0,'message'=>'No enabled discovery terms']);$u=$db->prepare("UPDATE bh_listing_check_runs SET status='completed',finished_at=NOW(),summary_json=? WHERE id=?");$u->execute([$summary,$runId]);echo $summary."\n";exit;}
  if(!function_exists('curl_init'))throw new RuntimeException('PHP cURL extension is required for discovery searches.');
  if(!function_exists('simplexml_load_string'))throw new RuntimeException('PHP SimpleXML extension is required for discovery searches.');
- $processed=0;$candidates=0;$errors=0;$duplicates=0;$alreadyListed=0;$searchRequestsMade=0;$verificationRequestsMade=0;$verificationFetched=0;$verificationStrong=0;$verificationPossible=0;$verificationWeak=0;$verificationSkipped=0;$queriesCompleted=0;$seenThisRun=[];
+ $processed=0;$candidates=0;$errors=0;$duplicates=0;$alreadyListed=0;$searchRequestsMade=0;$verificationRequestsMade=0;$verificationFetched=0;$verificationParsed=0;$verificationStrong=0;$verificationPossible=0;$verificationWeak=0;$verificationSkipped=0;$queriesCompleted=0;$seenThisRun=[];
  $insert=$db->prepare("INSERT INTO bh_listing_check_findings(check_type,activity_id,term_id,candidate_json,finding_type,confidence,source_url,checked_at,review_status) VALUES('discovery',NULL,?,?,?,?,?,NOW(),'new')");
  $existingWebsites=[];
  foreach($db->query("SELECT website FROM bh_activities WHERE website IS NOT NULL AND TRIM(website)<>''")->fetchAll(PDO::FETCH_COLUMN) as $existingWebsite){$existingCanonical=bh_discovery_canonicalize_url((string)$existingWebsite);if($existingCanonical!==null)$existingWebsites[$existingCanonical]=true;}
@@ -91,6 +91,7 @@ try{
       if($pageHtml===''){
        $verification['fetch_status']='fetch_failed';$verification['assessment_note']='The public page could not be fetched safely. Redirects and non-success responses are not followed.';
       }else{
+       $verificationFetched++;
        $pageEvidence=bh_discovery_extract_page_evidence($pageHtml);
        if(!$pageEvidence){
         $verification['fetch_status']='no_readable_evidence';$verification['assessment_note']='The page was fetched, but readable page evidence could not be extracted.';
@@ -104,7 +105,7 @@ try{
          'schema_names'=>$pageEvidence['schema_names']??[],
          'schema_locations'=>$pageEvidence['schema_locations']??[],
         ],$assessment);
-        $verificationFetched++;
+        $verificationParsed++;
         if(($assessment['relevance_level']??'')==='strong')$verificationStrong++;
         elseif(($assessment['relevance_level']??'')==='possible')$verificationPossible++;
         else $verificationWeak++;
@@ -120,7 +121,7 @@ try{
   if($termAttempted){$touch->execute([(int)$term['id']]);$processed++;}
  }
  $remaining=(int)$db->query('SELECT COUNT(*) FROM bh_listing_discovery_terms WHERE enabled=1')->fetchColumn();
- $summary=json_encode(['processed_terms'=>$processed,'queries_completed'=>$queriesCompleted,'search_requests_made'=>$searchRequestsMade,'verification_requests_made'=>$verificationRequestsMade,'requests_made'=>$searchRequestsMade+$verificationRequestsMade,'pages_fetched'=>$verificationFetched,'strong_relevance_signals'=>$verificationStrong,'possible_relevance_signals'=>$verificationPossible,'weak_relevance_signals'=>$verificationWeak,'verification_skipped'=>$verificationSkipped,'verification_per_query_limit'=>2,'candidates_added'=>$candidates,'already_seen'=>$duplicates,'already_listed'=>$alreadyListed,'errors'=>$errors,'enabled_terms'=>$remaining,'request_limit'=>$requestLimit]);
+ $summary=json_encode(['processed_terms'=>$processed,'queries_completed'=>$queriesCompleted,'search_requests_made'=>$searchRequestsMade,'verification_requests_made'=>$verificationRequestsMade,'requests_made'=>$searchRequestsMade+$verificationRequestsMade,'pages_fetched'=>$verificationFetched,'pages_with_evidence'=>$verificationParsed,'strong_relevance_signals'=>$verificationStrong,'possible_relevance_signals'=>$verificationPossible,'weak_relevance_signals'=>$verificationWeak,'verification_skipped'=>$verificationSkipped,'verification_per_query_limit'=>2,'candidates_added'=>$candidates,'already_seen'=>$duplicates,'already_listed'=>$alreadyListed,'errors'=>$errors,'enabled_terms'=>$remaining,'request_limit'=>$requestLimit]);
  $finish=$db->prepare("UPDATE bh_listing_check_runs SET status='completed',finished_at=NOW(),processed_count=?,error_count=?,summary_json=? WHERE id=?");$finish->execute([$processed,$errors,$summary,$runId]);echo $summary."\n";
 }catch(Throwable $e){if($runId){$s=$db->prepare("UPDATE bh_listing_check_runs SET status='failed',finished_at=NOW(),summary_json=? WHERE id=?");$s->execute([json_encode(['error'=>$e->getMessage()]),$runId]);}error_log('Listing discovery worker: '.$e->getMessage());fwrite(STDERR,"Discovery worker failed; see PHP error log\n");exit(1);}
 finally{$db->query("SELECT RELEASE_LOCK('bh_listing_checker_discovery')");}
