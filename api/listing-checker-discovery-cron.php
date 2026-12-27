@@ -37,11 +37,17 @@ try{
  if(!$terms){$summary=json_encode(['processed'=>0,'candidates'=>0,'errors'=>0,'message'=>'No enabled discovery terms']);$u=$db->prepare("UPDATE bh_listing_check_runs SET status='completed',finished_at=NOW(),summary_json=? WHERE id=?");$u->execute([$summary,$runId]);echo $summary."\n";exit;}
  if(!function_exists('curl_init'))throw new RuntimeException('PHP cURL extension is required for discovery searches.');
  if(!function_exists('simplexml_load_string'))throw new RuntimeException('PHP SimpleXML extension is required for discovery searches.');
- $processed=0;$candidates=0;$errors=0;$duplicates=0;$alreadyListed=0;$searchRequestsMade=0;$verificationRequestsMade=0;$verificationFetched=0;$verificationParsed=0;$verificationStrong=0;$verificationPossible=0;$verificationWeak=0;$verificationSkipped=0;$queriesCompleted=0;$seenThisRun=[];
+ $processed=0;$candidates=0;$errors=0;$duplicates=0;$possibleDuplicateCandidates=0;$alreadyListed=0;$searchRequestsMade=0;$verificationRequestsMade=0;$verificationFetched=0;$verificationParsed=0;$verificationStrong=0;$verificationPossible=0;$verificationWeak=0;$verificationSkipped=0;$queriesCompleted=0;$seenThisRun=[];
  $insert=$db->prepare("INSERT INTO bh_listing_check_findings(check_type,activity_id,term_id,candidate_json,finding_type,confidence,source_url,checked_at,review_status) VALUES('discovery',NULL,?,?,?,?,?,NOW(),'new')");
  $existingWebsites=[];
  foreach($db->query("SELECT website FROM bh_activities WHERE website IS NOT NULL AND TRIM(website)<>''")->fetchAll(PDO::FETCH_COLUMN) as $existingWebsite){$existingCanonical=bh_discovery_canonicalize_url((string)$existingWebsite);if($existingCanonical!==null)$existingWebsites[$existingCanonical]=true;}
  $seen=$db->prepare("SELECT id FROM bh_listing_check_findings WHERE check_type='discovery' AND source_url=? LIMIT 1");
+ $knownCandidates=[];
+ $knownQuery=$db->query("SELECT id,candidate_json,source_url FROM bh_listing_check_findings WHERE check_type='discovery' AND review_status IN ('new','follow_up','approved') AND candidate_json IS NOT NULL ORDER BY id DESC LIMIT 500");
+ foreach($knownQuery->fetchAll(PDO::FETCH_ASSOC) as $knownRow){
+  $knownCandidate=json_decode((string)$knownRow['candidate_json'],true);
+  if(is_array($knownCandidate))$knownCandidates[]=['id'=>(int)$knownRow['id'],'source_url'=>(string)$knownRow['source_url'],'candidate'=>$knownCandidate];
+ }
  $touch=$db->prepare('UPDATE bh_listing_discovery_terms SET last_searched_at=NOW() WHERE id=?');
  foreach($terms as $term){
   if(microtime(true)>$deadline||$searchRequestsMade>=$searchRequestLimit)break;
@@ -113,7 +119,16 @@ try{
       }
      }
      $candidate=['title'=>$title,'snippet'=>substr($snippet,0,1200),'website'=>$source,'canonical_website'=>$canonicalUrl,'search_term'=>(string)$term['term'],'search_query'=>$query,'query_variant'=>$queryIndex+1,'term_group'=>(string)$term['term_group'],'region_scope'=>$scope,'provider'=>'Bing RSS','verification'=>$verification,'evidence_note'=>'Search result only. Website assessment checks public page text and structured data for relevance signals; it does not prove the organiser, current activity, dates or availability.'];
+     $possibleMatches=[];
+     foreach($knownCandidates as $known){
+      $match=bh_discovery_compare_candidates($candidate,$known['candidate']);
+      if($match===null)continue;
+      $possibleMatches[]=['finding_id'=>$known['id']>0?$known['id']:null,'same_run'=>$known['id']===0,'title'=>(string)($known['candidate']['title']??'Existing Discovery candidate'),'source_url'=>(string)$known['source_url'],'match_type'=>$match['match_type'],'reason'=>$match['reason'],'similarity'=>$match['similarity']];
+      if(count($possibleMatches)>=3)break;
+     }
+     if($possibleMatches){$candidate['possible_duplicates']=$possibleMatches;$possibleDuplicateCandidates++;}
      $insert->execute([(int)$term['id'],json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE),'discovery_candidate',45,$canonicalUrl]);
+     $knownCandidates[]=['id'=>0,'source_url'=>$canonicalUrl,'candidate'=>$candidate];
      $seenThisRun[$canonicalUrl]=true;$count++;$candidates++;
     }
    }catch(Throwable $e){$errors++;error_log('Listing discovery term '.(int)$term['id'].' query '.($queryIndex+1).': '.$e->getMessage());}
@@ -121,7 +136,7 @@ try{
   if($termAttempted){$touch->execute([(int)$term['id']]);$processed++;}
  }
  $remaining=(int)$db->query('SELECT COUNT(*) FROM bh_listing_discovery_terms WHERE enabled=1')->fetchColumn();
- $summary=json_encode(['processed_terms'=>$processed,'queries_completed'=>$queriesCompleted,'search_requests_made'=>$searchRequestsMade,'verification_requests_made'=>$verificationRequestsMade,'requests_made'=>$searchRequestsMade+$verificationRequestsMade,'pages_fetched'=>$verificationFetched,'pages_with_evidence'=>$verificationParsed,'strong_relevance_signals'=>$verificationStrong,'possible_relevance_signals'=>$verificationPossible,'weak_relevance_signals'=>$verificationWeak,'verification_skipped'=>$verificationSkipped,'verification_per_query_limit'=>2,'candidates_added'=>$candidates,'already_seen'=>$duplicates,'already_listed'=>$alreadyListed,'errors'=>$errors,'enabled_terms'=>$remaining,'request_limit'=>$requestLimit]);
+ $summary=json_encode(['processed_terms'=>$processed,'queries_completed'=>$queriesCompleted,'search_requests_made'=>$searchRequestsMade,'verification_requests_made'=>$verificationRequestsMade,'requests_made'=>$searchRequestsMade+$verificationRequestsMade,'pages_fetched'=>$verificationFetched,'pages_with_evidence'=>$verificationParsed,'strong_relevance_signals'=>$verificationStrong,'possible_relevance_signals'=>$verificationPossible,'weak_relevance_signals'=>$verificationWeak,'verification_skipped'=>$verificationSkipped,'verification_per_query_limit'=>2,'candidates_added'=>$candidates,'already_seen'=>$duplicates,'possible_duplicate_candidates'=>$possibleDuplicateCandidates,'already_listed'=>$alreadyListed,'errors'=>$errors,'enabled_terms'=>$remaining,'request_limit'=>$requestLimit]);
  $finish=$db->prepare("UPDATE bh_listing_check_runs SET status='completed',finished_at=NOW(),processed_count=?,error_count=?,summary_json=? WHERE id=?");$finish->execute([$processed,$errors,$summary,$runId]);echo $summary."\n";
 }catch(Throwable $e){if($runId){$s=$db->prepare("UPDATE bh_listing_check_runs SET status='failed',finished_at=NOW(),summary_json=? WHERE id=?");$s->execute([json_encode(['error'=>$e->getMessage()]),$runId]);}error_log('Listing discovery worker: '.$e->getMessage());fwrite(STDERR,"Discovery worker failed; see PHP error log\n");exit(1);}
 finally{$db->query("SELECT RELEASE_LOCK('bh_listing_checker_discovery')");}
