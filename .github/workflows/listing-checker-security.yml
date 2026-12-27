@@ -16,6 +16,19 @@ permissions:
 jobs:
   php-lint:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: listing_checker_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -40,8 +53,34 @@ jobs:
           do
             php -l "$file"
           done
-      - name: Test safe fetch IP validation
+      - name: Test safe fetch IP and URL validation
         run: php tests/listing-safe-fetch-test.php
+      - name: Test existing-installation research migration
+        env:
+          MYSQL_PWD: root
+        run: |
+          set -euo pipefail
+          mysql --host=127.0.0.1 --user=root listing_checker_test < database/listing-checker-schema.sql
+          # Recreate the pre-Research schema found on existing installations.
+          mysql --host=127.0.0.1 --user=root listing_checker_test -e "
+            ALTER TABLE bh_listing_check_runs MODIFY COLUMN check_type ENUM('health','discovery') NOT NULL;
+            ALTER TABLE bh_listing_check_findings MODIFY COLUMN check_type ENUM('health','discovery') NOT NULL;
+            UPDATE bh_listing_checker_settings SET setting_value='1' WHERE setting_key IN ('health_enabled','discovery_enabled');
+            DELETE FROM bh_listing_checker_settings WHERE setting_key IN ('research_enabled','research_paused','research_run_now','research_batch_size');
+            INSERT INTO bh_listing_check_runs(check_type,status) VALUES ('health','completed'),('discovery','completed');
+            INSERT INTO bh_listing_check_findings(check_type,finding_type) VALUES ('health','legacy_health'),('discovery','legacy_discovery');
+          "
+          mysql --host=127.0.0.1 --user=root listing_checker_test < database/migrations/20261227_listing_checker_research_type.sql
+          # A second application must also be harmless.
+          mysql --host=127.0.0.1 --user=root listing_checker_test < database/migrations/20261227_listing_checker_research_type.sql
+          run_types="$(mysql --host=127.0.0.1 --user=root listing_checker_test --batch --skip-column-names -e "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='listing_checker_test' AND TABLE_NAME='bh_listing_check_runs' AND COLUMN_NAME='check_type'")"
+          finding_types="$(mysql --host=127.0.0.1 --user=root listing_checker_test --batch --skip-column-names -e "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='listing_checker_test' AND TABLE_NAME='bh_listing_check_findings' AND COLUMN_NAME='check_type'")"
+          test "$run_types" = "enum('health','discovery','research')"
+          test "$finding_types" = "enum('health','discovery','research')"
+          test "$(mysql --host=127.0.0.1 --user=root listing_checker_test --batch --skip-column-names -e "SELECT COUNT(*) FROM bh_listing_check_runs")" = "2"
+          test "$(mysql --host=127.0.0.1 --user=root listing_checker_test --batch --skip-column-names -e "SELECT COUNT(*) FROM bh_listing_check_findings")" = "2"
+          settings="$(mysql --host=127.0.0.1 --user=root listing_checker_test --batch --skip-column-names -e "SELECT CONCAT_WS(',', (SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='health_enabled'), (SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='discovery_enabled'), (SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='research_enabled'), (SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='research_paused'), (SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='research_run_now'), (SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='research_batch_size'))")"
+          test "$settings" = "1,1,0,0,0,10"
       - name: Verify critical security guards
         shell: bash
         run: |
