@@ -61,3 +61,75 @@ function bh_research_evidence_confidence(string $field, bool $hostMatchesIdentit
     if ($field === 'age_range') return $hostMatchesIdentity ? 80 : 60;
     return $hostMatchesIdentity ? 75 : 55;
 }
+
+
+/**
+ * Build a small set of distinct research searches. The platform name is excluded;
+ * query variants focus separately on the activity and the organiser.
+ */
+function bh_research_build_queries(array $row): array
+{
+    $clean = static function (array $parts): string {
+        $parts = array_filter(array_map(static fn($value): string => trim((string)$value), $parts));
+        $query = implode(' ', $parts);
+        $query = preg_replace('/\\bBubba\\s*Hub\\b/i', '', $query) ?? $query;
+        return trim(preg_replace('/\\s+/', ' ', $query) ?? $query);
+    };
+
+    $title = trim((string)($row['title'] ?? ''));
+    $organiser = trim((string)($row['organiser_organisation_name'] ?? ''));
+    $town = trim((string)($row['town'] ?? ''));
+    $region = trim((string)($row['region'] ?? ''));
+    $category = trim((string)($row['category'] ?? ''));
+
+    $queries = [];
+    if ($title !== '') {
+        $queries[] = $clean(['"' . $title . '"', $organiser, $town, $region]);
+        $queries[] = $clean([$organiser !== '' ? '"' . $organiser . '"' : '', $town, $category, 'official website contact booking']);
+    }
+    $unique = [];
+    foreach ($queries as $query) {
+        if ($query !== '' && !isset($unique[strtolower($query)])) {
+            $unique[strtolower($query)] = $query;
+        }
+    }
+    return array_slice(array_values($unique), 0, 2);
+}
+
+/**
+ * Extract readable page evidence while excluding navigation, scripts and
+ * decorative elements that commonly contain irrelevant or injected text.
+ */
+function bh_research_extract_page_evidence(string $html): array
+{
+    if (!class_exists('DOMDocument')) {
+        return ['title'=>'', 'description'=>'', 'text'=>''];
+    }
+
+    $dom = new DOMDocument();
+    @$dom->loadHTML($html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+    $xpath = new DOMXPath($dom);
+    $title = trim((string)($xpath->query('//title')?->item(0)?->textContent ?? ''));
+    $description = '';
+    foreach (["//meta[@name='description']/@content", "//meta[@property='og:description']/@content"] as $path) {
+        $node = $xpath->query($path)?->item(0);
+        if ($node) {
+            $description = trim((string)$node->nodeValue);
+            if ($description !== '') break;
+        }
+    }
+
+    foreach ($xpath->query('//script|//style|//noscript|//svg|//nav|//footer|//header|//aside|//form') ?: [] as $node) {
+        if ($node->parentNode) $node->parentNode->removeChild($node);
+    }
+    $body = $xpath->query('//body')?->item(0);
+    $text = $body ? (string)$body->textContent : (string)$dom->textContent;
+    $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $text = preg_replace('/\\s+/u', ' ', $text) ?? $text;
+
+    return [
+        'title' => substr($title, 0, 250),
+        'description' => substr($description, 0, 1000),
+        'text' => substr(trim($text), 0, 12000),
+    ];
+}
