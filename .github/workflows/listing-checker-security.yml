@@ -49,12 +49,16 @@ jobs:
             api/listing-checker-research-cron.php \
             api/listing-checker-preflight.php \
             api/lib/safe-fetch.php \
-            tests/listing-safe-fetch-test.php
+            api/lib/research-evidence.php \
+            tests/listing-safe-fetch-test.php \
+            tests/listing-research-evidence-test.php
           do
             php -l "$file"
           done
       - name: Test safe fetch IP and URL validation
         run: php tests/listing-safe-fetch-test.php
+      - name: Test research evidence matching and confidence
+        run: php tests/listing-research-evidence-test.php
       - name: Test existing-installation research migration
         env:
           MYSQL_PWD: root
@@ -97,6 +101,9 @@ jobs:
           grep -q "PHP_SAPI !== 'cli'" api/listing-checker-discovery-cron.php
           grep -q "PHP_SAPI !== 'cli'" api/listing-checker-research-cron.php
           grep -q "bh_safe_https_fetch" api/listing-checker-research-cron.php
+          grep -q "bh_research_page_matches_identity" api/listing-checker-research-cron.php
+          grep -q "bh_research_host_matches_identity" api/listing-checker-research-cron.php
+          grep -q "confidence.*source_type" api/listing-checker-research-cron.php
           grep -q "bh_safe_https_fetch" api/listing-checker-discovery-cron.php
           grep -q "lib/safe-fetch.php" api/listing-checker-discovery-cron.php
           ! grep -q "curl_init" api/listing-checker-discovery-cron.php
