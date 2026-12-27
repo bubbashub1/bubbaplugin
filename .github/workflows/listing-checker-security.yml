@@ -128,7 +128,7 @@ jobs:
           grep -q "bh_discovery_build_queries" api/listing-checker-discovery-cron.php
           grep -q "bh_discovery_unwrap_search_url" api/listing-checker-discovery-cron.php
           grep -q "bh_discovery_extract_page_evidence" api/listing-checker-discovery-cron.php
-          grep -Fq 'requestsMade>=$requestLimit' api/listing-checker-discovery-cron.php
+          grep -Fq 'searchRequestsMade>=$searchRequestLimit' api/listing-checker-discovery-cron.php
           grep -q "bh_safe_https_fetch" api/listing-checker-discovery-cron.php
           grep -q "lib/safe-fetch.php" api/listing-checker-discovery-cron.php
           ! grep -q "curl_init" api/listing-checker-discovery-cron.php
