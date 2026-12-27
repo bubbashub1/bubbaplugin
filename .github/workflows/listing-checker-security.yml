@@ -51,12 +51,16 @@ jobs:
             api/lib/safe-fetch.php \
             api/lib/research-evidence.php \
             api/lib/research-ai.php \
+            api/lib/discovery.php \
+            tests/listing-discovery-test.php \
             tests/listing-safe-fetch-test.php \
             tests/listing-research-evidence-test.php \
             tests/listing-research-ai-test.php
           do
             php -l "$file"
           done
+      - name: Test Discovery query planning and URL normalisation
+        run: php tests/listing-discovery-test.php
       - name: Test safe fetch IP and URL validation
         run: php tests/listing-safe-fetch-test.php
       - name: Test research evidence matching and confidence
@@ -116,6 +120,9 @@ jobs:
           ! grep -q "UPDATE bh_activities" api/lib/research-ai.php
           grep -q "bh_research_host_matches_identity" api/listing-checker-research-cron.php
           grep -q "confidence.*source_type" api/listing-checker-research-cron.php
+          grep -q "bh_discovery_build_queries" api/listing-checker-discovery-cron.php
+          grep -q "bh_discovery_unwrap_search_url" api/listing-checker-discovery-cron.php
+          grep -q "requestsMade>=$requestLimit" api/listing-checker-discovery-cron.php
           grep -q "bh_safe_https_fetch" api/listing-checker-discovery-cron.php
           grep -q "lib/safe-fetch.php" api/listing-checker-discovery-cron.php
           ! grep -q "curl_init" api/listing-checker-discovery-cron.php
