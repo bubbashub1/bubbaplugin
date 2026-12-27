@@ -50,8 +50,10 @@ jobs:
             api/listing-checker-preflight.php \
             api/lib/safe-fetch.php \
             api/lib/research-evidence.php \
+            api/lib/research-ai.php \
             tests/listing-safe-fetch-test.php \
-            tests/listing-research-evidence-test.php
+            tests/listing-research-evidence-test.php \
+            tests/listing-research-ai-test.php
           do
             php -l "$file"
           done
@@ -59,6 +61,8 @@ jobs:
         run: php tests/listing-safe-fetch-test.php
       - name: Test research evidence matching and confidence
         run: php tests/listing-research-evidence-test.php
+      - name: Test AI evidence validation without external API calls
+        run: php tests/listing-research-ai-test.php
       - name: Test existing-installation research migration
         env:
           MYSQL_PWD: root
@@ -75,8 +79,10 @@ jobs:
             INSERT INTO bh_listing_check_findings(check_type,finding_type) VALUES ('health','legacy_health'),('discovery','legacy_discovery');
           "
           mysql --host=127.0.0.1 --user=root listing_checker_test < database/migrations/20261227_listing_checker_research_type.sql
-          # A second application must also be harmless.
+          mysql --host=127.0.0.1 --user=root listing_checker_test < database/migrations/20261227_listing_checker_ai_settings.sql
+          # Reapplying both migrations must be harmless.
           mysql --host=127.0.0.1 --user=root listing_checker_test < database/migrations/20261227_listing_checker_research_type.sql
+          mysql --host=127.0.0.1 --user=root listing_checker_test < database/migrations/20261227_listing_checker_ai_settings.sql
           run_types="$(mysql --host=127.0.0.1 --user=root listing_checker_test --batch --skip-column-names -e "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='listing_checker_test' AND TABLE_NAME='bh_listing_check_runs' AND COLUMN_NAME='check_type'")"
           finding_types="$(mysql --host=127.0.0.1 --user=root listing_checker_test --batch --skip-column-names -e "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='listing_checker_test' AND TABLE_NAME='bh_listing_check_findings' AND COLUMN_NAME='check_type'")"
           test "$run_types" = "enum('health','discovery','research')"
@@ -85,6 +91,7 @@ jobs:
           test "$(mysql --host=127.0.0.1 --user=root listing_checker_test --batch --skip-column-names -e "SELECT COUNT(*) FROM bh_listing_check_findings")" = "2"
           settings="$(mysql --host=127.0.0.1 --user=root listing_checker_test --batch --skip-column-names -e "SELECT CONCAT_WS(',', (SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='health_enabled'), (SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='discovery_enabled'), (SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='research_enabled'), (SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='research_paused'), (SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='research_run_now'), (SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='research_batch_size'))")"
           test "$settings" = "1,1,0,0,0,10"
+          test "$(mysql --host=127.0.0.1 --user=root listing_checker_test --batch --skip-column-names -e "SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='research_ai_enabled'")" = "0"
       - name: Verify critical security guards
         shell: bash
         run: |
@@ -102,6 +109,11 @@ jobs:
           grep -q "PHP_SAPI !== 'cli'" api/listing-checker-research-cron.php
           grep -q "bh_safe_https_fetch" api/listing-checker-research-cron.php
           grep -q "bh_research_page_matches_identity" api/listing-checker-research-cron.php
+          grep -q "bh_research_ai_analyse" api/listing-checker-research-cron.php
+          grep -q "research_ai_enabled" api/listing-checker-research-cron.php
+          grep -q "getenv('OPENAI_API_KEY')" api/lib/research-ai.php
+          grep -q "bh_research_ai_validate_suggestions" api/lib/research-ai.php
+          ! grep -q "UPDATE bh_activities" api/lib/research-ai.php
           grep -q "bh_research_host_matches_identity" api/listing-checker-research-cron.php
           grep -q "confidence.*source_type" api/listing-checker-research-cron.php
           grep -q "bh_safe_https_fetch" api/listing-checker-discovery-cron.php
