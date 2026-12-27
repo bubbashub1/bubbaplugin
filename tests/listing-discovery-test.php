@@ -29,6 +29,7 @@ $assert(bh_discovery_canonicalize_url('http://example.com:80/') === 'http://exam
 $assert(bh_discovery_canonicalize_url('ftp://example.com/file') === null, 'non-web protocols are rejected');
 $assert(bh_discovery_canonicalize_url('https://user:pass@example.com/') === null, 'userinfo URLs are rejected');
 $assert(bh_discovery_canonicalize_url('https://bad..example.com/') === null, 'malformed hostnames are rejected');
+$assert(bh_discovery_canonicalize_url('https://example.com/?tag=a&tag=b') !== bh_discovery_canonicalize_url('https://example.com/?tag=b&tag=a'), 'repeated query parameter order is preserved');
 
 $target = 'https://example.org/classes?event=1';
 $encoded = 'a1' . rtrim(strtr(base64_encode($target), '+/', '-_'), '=');
