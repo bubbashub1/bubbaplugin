@@ -65,7 +65,7 @@ try{
    $rss='https://www.bing.com/search?format=rss&q='.rawurlencode($query);
    $xmlText=$fetch($rss,1048576);$requests++;if($xmlText==='')continue;
    libxml_use_internal_errors(true);$xml=simplexml_load_string($xmlText,'SimpleXMLElement',LIBXML_NONET|LIBXML_NOCDATA);libxml_clear_errors();if(!$xml||!isset($xml->channel->item))continue;
-   $suggested=[];$sources=[];$aiSources=[];$resultCount=0;$identity=bh_research_identity_tokens($row);
+   $suggested=[];$sources=[];$aiSources=[];$resultCount=0;$aiSuggestionsForActivity=0;$identity=bh_research_identity_tokens($row);
    foreach($xml->channel->item as $entry){if($resultCount>=4||$requests >= $requestLimit||microtime(true)>$deadline)break;$source=trim((string)$entry->link);if(!bh_safe_fetch_url_is_allowed($source))continue;$html=$fetch($source);$requests++;if($html==='')continue;$resultCount++;
     $dom=new DOMDocument();@$dom->loadHTML($html,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING);$xp=new DOMXPath($dom);
     $meta='';foreach(["//meta[@name='description']/@content","//meta[@property='og:description']/@content"] as $path){$n=$xp->query($path)?->item(0);if($n){$meta=trim((string)$n->nodeValue);if($meta!=='')break;}}
@@ -105,12 +105,12 @@ try{
        'source_type'=>$hostMatches?'likely_organiser_domain':'matching_third_party_page',
        'analysis_method'=>'openai_structured_evidence'
       ];
-      $aiSuggestions++;
+      $aiSuggestions++;$aiSuggestionsForActivity++;
      }
     }catch(Throwable $aiError){$aiErrors++;error_log('Listing Research AI analysis unavailable for activity '.$aid.'. Deterministic evidence extraction will continue.');}
    }
-   if(!$suggested){$noResult=['activity_title'=>$title,'missing_fields'=>$item['fields'],'suggested_fields'=>[],'sources'=>$sources,'search_query'=>$query,'provider'=>$aiSuggestions>0?'Bing RSS + public page metadata + OpenAI evidence analysis':'Bing RSS + public page metadata','evidence_note'=>'No usable missing-field suggestions were found. This attempt is recorded to avoid repeatedly searching the same listing.'];$insert->execute([$aid,json_encode($noResult,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE),'auto_research_no_suggestions',null,'resolved']);$processed++;continue;}
-   $candidate=['activity_title'=>$title,'missing_fields'=>$item['fields'],'suggested_fields'=>$suggested,'sources'=>$sources,'search_query'=>$query,'provider'=>'Bing RSS + public page metadata','evidence_note'=>'Automatically collected suggestions from public search results/pages. Values are unverified; inspect each source and approve or edit each field before applying. No listing data was changed.'];
+   if(!$suggested){$noResult=['activity_title'=>$title,'missing_fields'=>$item['fields'],'suggested_fields'=>[],'sources'=>$sources,'search_query'=>$query,'provider'=>$aiSuggestionsForActivity>0?'Bing RSS + public page metadata + OpenAI evidence analysis':'Bing RSS + public page metadata','evidence_note'=>'No usable missing-field suggestions were found. This attempt is recorded to avoid repeatedly searching the same listing.'];$insert->execute([$aid,json_encode($noResult,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE),'auto_research_no_suggestions',null,'resolved']);$processed++;continue;}
+   $candidate=['activity_title'=>$title,'missing_fields'=>$item['fields'],'suggested_fields'=>$suggested,'sources'=>$sources,'search_query'=>$query,'provider'=>$aiSuggestionsForActivity>0?'Bing RSS + public page metadata + OpenAI evidence analysis':'Bing RSS + public page metadata','evidence_note'=>'Automatically collected suggestions from public search results/pages. Values are unverified; inspect each source and approve or edit each field before applying. No listing data was changed.'];
    $json=json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);$sourceUrl=(string)array_values($suggested)[0]['source_url'];
    $find->execute([$aid]);$existing=$find->fetch(PDO::FETCH_ASSOC);
    if($existing){if(in_array($existing['review_status'],['new','follow_up'],true))$refresh->execute([$json,$sourceUrl,(int)$existing['id']]);}
