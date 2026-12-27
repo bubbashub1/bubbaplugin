@@ -46,12 +46,12 @@ function bh_discovery_extract_page_evidence(string $html): array
             $description = $first("//meta[translate(@property,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')='og:description']/@content");
         }
 
-        foreach ($xpath->query('//script|//style|//noscript|//svg|//nav|//footer') ?: [] as $node) {
-            if ($node->parentNode) $node->parentNode->removeChild($node);
+        $bodyChunks = [];
+        foreach ($xpath->query('//body//text()[not(ancestor::script) and not(ancestor::style) and not(ancestor::noscript) and not(ancestor::svg) and not(ancestor::nav) and not(ancestor::footer)]') ?: [] as $textNode) {
+            $chunk = trim((string)$textNode->nodeValue);
+            if ($chunk !== '') $bodyChunks[] = $chunk;
         }
-        $body = $xpath->query('//body')?->item(0);
-        $bodyText = $body ? (string)$body->textContent : (string)$dom->textContent;
-        $bodyText = html_entity_decode(strip_tags($bodyText), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $bodyText = html_entity_decode(implode(' ', $bodyChunks), ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $bodyText = trim(preg_replace('/\\s+/u', ' ', $bodyText) ?? $bodyText);
 
         $schemaTypes = [];
@@ -70,7 +70,7 @@ function bh_discovery_extract_page_evidence(string $html): array
                 if (isset($item['@graph']) && is_array($item['@graph'])) $nodes = array_merge($nodes, $item['@graph']);
                 if (isset($item['@type'])) {
                     foreach ((array)$item['@type'] as $type) {
-                        if (is_string($type) && preg_match('/^[A-Za-z][A-Za-z0-9]{0,60}$/', $type)) $schemaTypes[$type] = true;
+                        if (is_string($type)) { $type = preg_replace('#^.*/#', '', trim($type)) ?? trim($type); if (preg_match('/^[A-Za-z][A-Za-z0-9]{0,60}$/', $type)) $schemaTypes[$type] = true; }
                     }
                 }
                 foreach (['name' => &$schemaNames, 'description' => &$schemaDescriptions] as $key => &$target) {
@@ -101,9 +101,9 @@ function bh_discovery_extract_page_evidence(string $html): array
         $schemaDescriptions = array_slice(array_keys($schemaDescriptions), 0, 5);
         $schemaLocations = array_slice(array_keys($schemaLocations), 0, 10);
         return [
-            'page_title' => mb_substr($title, 0, 250, 'UTF-8'),
-            'description' => mb_substr($description, 0, 500, 'UTF-8'),
-            'text_excerpt' => mb_substr($bodyText, 0, 1800, 'UTF-8'),
+            'page_title' => substr($title, 0, 250),
+            'description' => substr($description, 0, 500),
+            'text_excerpt' => substr($bodyText, 0, 1800),
             'schema_types' => array_slice(array_keys($schemaTypes), 0, 12),
             'schema_names' => $schemaNames,
             'schema_descriptions' => $schemaDescriptions,
