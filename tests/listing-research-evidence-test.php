@@ -16,6 +16,30 @@ $cases = [
     ['third party email confidence lower', bh_research_evidence_confidence('contact_email', false), 70],
     ['organiser email confidence higher', bh_research_evidence_confidence('contact_email', true), 85],
 ];
+
+$queryVariants = bh_research_build_queries([
+    'title'=>'Baby Sensory with Little Acorns',
+    'organiser_organisation_name'=>'Little Acorns',
+    'town'=>'Southampton',
+    'region'=>'Hampshire',
+    'category'=>'Baby classes',
+]);
+if (count($queryVariants) !== 2) { fwrite(STDERR, "FAIL two focused research queries are built\\n"); $failed = 1; }
+else echo "PASS two focused research queries are built\\n";
+if (str_contains(implode(' ', $queryVariants), 'Bubba Hub')) { fwrite(STDERR, "FAIL platform name excluded from research queries\\n"); $failed = 1; }
+else echo "PASS platform name excluded from research queries\\n";
+if (count(bh_research_build_queries(['title'=>'Only activity'])) !== 1) { fwrite(STDERR, "FAIL one useful query built without organiser\\n"); $failed = 1; }
+else echo "PASS one useful query built without organiser\\n";
+if (class_exists('DOMDocument')) {
+    $page = bh_research_extract_page_evidence('<html><head><title>Little Acorns</title><meta name="description" content="Local classes"></head><body><nav>Irrelevant menu email menu@example.test</nav><main>Contact hello@example.test for sessions.</main><script>ignore@example.test</script><footer>Footer phone 02000000000</footer></body></html>');
+    if ($page['title'] !== 'Little Acorns' || $page['description'] !== 'Local classes') { fwrite(STDERR, "FAIL page title and description extracted\\n"); $failed = 1; }
+    else echo "PASS page title and description extracted\\n";
+    if (str_contains($page['text'], 'menu@example.test') || str_contains($page['text'], 'ignore@example.test') || str_contains($page['text'], '02000000000')) { fwrite(STDERR, "FAIL non-content page regions excluded\\n"); $failed = 1; }
+    else echo "PASS non-content page regions excluded\\n";
+    if (!str_contains($page['text'], 'hello@example.test')) { fwrite(STDERR, "FAIL main page content retained\\n"); $failed = 1; }
+    else echo "PASS main page content retained\\n";
+}
+
 $failed = 0;
 foreach ($cases as [$label, $actual, $expected]) {
     if ($actual !== $expected) {
