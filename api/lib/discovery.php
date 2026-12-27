@@ -138,3 +138,120 @@ function bh_discovery_unwrap_search_url(string $url): ?string
 
     return bh_discovery_canonicalize_url($url) !== null ? $url : null;
 }
+
+
+/**
+ * Extract a conservative organiser identity from a Discovery candidate.
+ * Prefer Schema.org names; fall back to the fetched page title, then result title.
+ */
+function bh_discovery_candidate_name_tokens(array $candidate): array
+{
+    $verification = is_array($candidate['verification'] ?? null) ? $candidate['verification'] : [];
+    $names = is_array($verification['schema_names'] ?? null) ? $verification['schema_names'] : [];
+    $name = '';
+    foreach ($names as $schemaName) {
+        if (is_string($schemaName) && trim($schemaName) !== '') {
+            $name = trim($schemaName);
+            break;
+        }
+    }
+    if ($name === '') {
+        $name = trim((string)($verification['page_title'] ?? ''));
+    }
+    if ($name === '') {
+        $name = trim((string)($candidate['title'] ?? ''));
+    }
+    if ($name === '') {
+        return [];
+    }
+
+    $name = strtolower(html_entity_decode($name, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+    preg_match_all('/[a-z0-9]{3,}/', $name, $matches);
+    $generic = [
+        'activity','activities','baby','babies','toddler','toddlers','children','child',
+        'class','classes','group','groups','session','sessions','club','clubs',
+        'centre','center','school','workshop','workshops','family','families',
+        'ltd','limited','llp','cic','company','community','official','website',
+        'booking','timetable','welcome','home','the','and','for',
+    ];
+    $tokens = array_values(array_unique(array_filter($matches[0] ?? [], static function (string $token) use ($generic): bool {
+        return !in_array($token, $generic, true);
+    })));
+    sort($tokens);
+    return $tokens;
+}
+
+/** Return a normalised hostname without the conventional www prefix. */
+function bh_discovery_candidate_host(array $candidate): string
+{
+    $url = (string)($candidate['canonical_website'] ?? $candidate['website'] ?? '');
+    $host = strtolower((string)parse_url($url, PHP_URL_HOST));
+    $host = rtrim($host, '.');
+    return str_starts_with($host, 'www.') ? substr($host, 4) : $host;
+}
+
+/** Location tokens are only taken from extracted structured page locations. */
+function bh_discovery_candidate_location_tokens(array $candidate): array
+{
+    $verification = is_array($candidate['verification'] ?? null) ? $candidate['verification'] : [];
+    $locations = is_array($verification['schema_locations'] ?? null) ? $verification['schema_locations'] : [];
+    $tokens = [];
+    foreach ($locations as $location) {
+        if (!is_string($location)) {
+            continue;
+        }
+        preg_match_all('/[a-z0-9]{3,}/i', strtolower($location), $matches);
+        foreach ($matches[0] ?? [] as $token) {
+            if (!in_array($token, ['county','region','united','kingdom'], true)) {
+                $tokens[$token] = true;
+            }
+        }
+    }
+    return array_keys($tokens);
+}
+
+/**
+ * Compare two candidates without discarding either.
+ * Cross-domain matches require a strong name match and corroborating structured location.
+ */
+function bh_discovery_compare_candidates(array $candidate, array $existing): ?array
+{
+    $newNames = bh_discovery_candidate_name_tokens($candidate);
+    $oldNames = bh_discovery_candidate_name_tokens($existing);
+    if (count($newNames) < 2 || count($oldNames) < 2) {
+        return null;
+    }
+
+    $intersection = array_values(array_intersect($newNames, $oldNames));
+    $union = array_values(array_unique(array_merge($newNames, $oldNames)));
+    $similarity = count($union) > 0 ? count($intersection) / count($union) : 0.0;
+    if ($similarity < 0.8 || count($intersection) < 2) {
+        return null;
+    }
+
+    $newLocations = bh_discovery_candidate_location_tokens($candidate);
+    $oldLocations = bh_discovery_candidate_location_tokens($existing);
+    $locationMatch = (bool)array_intersect($newLocations, $oldLocations);
+    $locationConflict = $newLocations && $oldLocations && !$locationMatch;
+    if ($locationConflict) {
+        return null;
+    }
+
+    $newHost = bh_discovery_candidate_host($candidate);
+    $oldHost = bh_discovery_candidate_host($existing);
+    if ($newHost !== '' && $newHost === $oldHost) {
+        return [
+            'match_type' => 'same_website',
+            'reason' => 'The same website has a closely matching organiser name.',
+            'similarity' => round($similarity, 2),
+        ];
+    }
+    if ($newHost !== '' && $oldHost !== '' && $locationMatch) {
+        return [
+            'match_type' => 'same_name_and_location',
+            'reason' => 'A closely matching organiser name and structured location appear on different websites.',
+            'similarity' => round($similarity, 2),
+        ];
+    }
+    return null;
+}
