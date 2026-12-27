@@ -34,10 +34,14 @@ jobs:
             api/listing-checker-health-cron.php \
             api/listing-checker-discovery-cron.php \
             api/listing-checker-research-cron.php \
-            api/listing-checker-preflight.php
+            api/listing-checker-preflight.php \
+            api/lib/safe-fetch.php \
+            tests/listing-safe-fetch-test.php
           do
             php -l "$file"
           done
+      - name: Test safe fetch IP validation
+        run: php tests/listing-safe-fetch-test.php
       - name: Verify critical security guards
         shell: bash
         run: |
@@ -53,6 +57,10 @@ jobs:
           grep -q "PHP_SAPI !== 'cli'" api/listing-checker-health-cron.php
           grep -q "PHP_SAPI !== 'cli'" api/listing-checker-discovery-cron.php
           grep -q "PHP_SAPI !== 'cli'" api/listing-checker-research-cron.php
+          grep -q "bh_safe_https_fetch" api/listing-checker-research-cron.php
+          grep -q "CURLOPT_RESOLVE" api/lib/safe-fetch.php
+          grep -q "FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE" api/lib/safe-fetch.php
+          grep -q "CURLOPT_FOLLOWLOCATION => false" api/lib/safe-fetch.php
           grep -q "preg_replace" api/listing-checker-research-cron.php
           grep -q "Bubba" api/listing-checker-research-cron.php
           grep -q "suggested_fields" api/listing-checker-research-cron.php
