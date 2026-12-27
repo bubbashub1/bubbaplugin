@@ -29,6 +29,16 @@ function bh_discovery_build_queries(string $term, string $scope): array
     return array_values($unique);
 }
 
+function bh_discovery_rotate_queries(array $queries, int $offset): array
+{
+    $count = count($queries);
+    if ($count < 2) {
+        return $queries;
+    }
+    $offset = (($offset % $count) + $count) % $count;
+    return array_slice($queries, $offset, null, true) + array_slice($queries, 0, $offset, true);
+}
+
 function bh_discovery_canonicalize_url(string $url): ?string
 {
     try {
