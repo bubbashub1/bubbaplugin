@@ -11,6 +11,10 @@ CREATE TABLE IF NOT EXISTS bh_listing_checker_settings (
 INSERT IGNORE INTO bh_listing_checker_settings (setting_key, setting_value) VALUES
  ('health_enabled','0'),
  ('discovery_enabled','0'),
+ ('research_enabled','0'),
+ ('research_paused','0'),
+ ('research_run_now','0'),
+ ('research_batch_size','10'),
  ('interval_hours','4'),
  ('preferred_start_time','02:00'),
  ('window_start','00:00'),
@@ -37,7 +41,7 @@ CREATE TABLE IF NOT EXISTS bh_listing_discovery_terms (
 
 CREATE TABLE IF NOT EXISTS bh_listing_check_runs (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  check_type ENUM('health','discovery') NOT NULL,
+  check_type ENUM('health','discovery','research') NOT NULL,
   status ENUM('queued','running','completed','failed','paused') NOT NULL DEFAULT 'queued',
   started_at DATETIME NULL,
   finished_at DATETIME NULL,
@@ -67,7 +71,7 @@ CREATE TABLE IF NOT EXISTS bh_listing_check_queue (
 
 CREATE TABLE IF NOT EXISTS bh_listing_check_findings (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  check_type ENUM('health','discovery') NOT NULL,
+  check_type ENUM('health','discovery','research') NOT NULL,
   activity_id BIGINT UNSIGNED NULL,
   term_id BIGINT UNSIGNED NULL,
   candidate_json MEDIUMTEXT NULL,
