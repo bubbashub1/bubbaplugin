@@ -97,6 +97,9 @@ jobs:
           grep -q "PHP_SAPI !== 'cli'" api/listing-checker-discovery-cron.php
           grep -q "PHP_SAPI !== 'cli'" api/listing-checker-research-cron.php
           grep -q "bh_safe_https_fetch" api/listing-checker-research-cron.php
+          grep -q "bh_safe_https_fetch" api/listing-checker-discovery-cron.php
+          grep -q "lib/safe-fetch.php" api/listing-checker-discovery-cron.php
+          ! grep -q "curl_init" api/listing-checker-discovery-cron.php
           grep -q "CURLOPT_RESOLVE" api/lib/safe-fetch.php
           grep -q "FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE" api/lib/safe-fetch.php
           grep -q "CURLOPT_FOLLOWLOCATION => false" api/lib/safe-fetch.php
