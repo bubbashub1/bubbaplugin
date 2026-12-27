@@ -52,6 +52,7 @@ jobs:
             api/lib/research-evidence.php \
             api/lib/research-ai.php \
             api/lib/discovery.php \
+            api/lib/discovery-evidence.php \
             tests/listing-discovery-test.php \
             tests/listing-safe-fetch-test.php \
             tests/listing-research-evidence-test.php \
@@ -124,6 +125,7 @@ jobs:
           grep -q "confidence.*source_type" api/listing-checker-research-cron.php
           grep -q "bh_discovery_build_queries" api/listing-checker-discovery-cron.php
           grep -q "bh_discovery_unwrap_search_url" api/listing-checker-discovery-cron.php
+          grep -q "bh_discovery_extract_page_evidence" api/listing-checker-discovery-cron.php
           grep -Fq 'requestsMade>=$requestLimit' api/listing-checker-discovery-cron.php
           grep -q "bh_safe_https_fetch" api/listing-checker-discovery-cron.php
           grep -q "lib/safe-fetch.php" api/listing-checker-discovery-cron.php
