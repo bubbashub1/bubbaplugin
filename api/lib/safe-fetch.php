@@ -9,7 +9,34 @@ declare(strict_types=1);
 
 function bh_safe_fetch_ip_is_public(string $ip): bool
 {
-    return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
+    if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) return false;
+    $packed = @inet_pton($ip);
+    if ($packed === false) return false;
+
+    // PHP's filter flags do not cover every IANA special-purpose allocation
+    // (notably 192.0.2.0/24), so explicitly deny non-global-use networks.
+    $blocked = str_contains($ip, ':') ? [
+        '::/128', '::1/128', '::ffff:0:0/96', '64:ff9b:1::/48',
+        '100::/64', '2001::/23', '2001:db8::/32', '2002::/16',
+        'fc00::/7', 'fe80::/10', 'ff00::/8',
+    ] : [
+        '0.0.0.0/8', '100.64.0.0/10', '192.0.0.0/24', '192.0.2.0/24',
+        '192.88.99.0/24', '198.18.0.0/15', '198.51.100.0/24',
+        '203.0.113.0/24', '224.0.0.0/4', '240.0.0.0/4',
+    ];
+    foreach ($blocked as $cidr) {
+        [$network, $bits] = explode('/', $cidr, 2);
+        $networkPacked = inet_pton($network);
+        if ($networkPacked === false || strlen($networkPacked) !== strlen($packed)) continue;
+        $bits = (int)$bits;
+        $wholeBytes = intdiv($bits, 8);
+        $remainingBits = $bits % 8;
+        if (substr($packed, 0, $wholeBytes) !== substr($networkPacked, 0, $wholeBytes)) continue;
+        if ($remainingBits === 0) return false;
+        $mask = (0xff << (8 - $remainingBits)) & 0xff;
+        if ((ord($packed[$wholeBytes]) & $mask) === (ord($networkPacked[$wholeBytes]) & $mask)) return false;
+    }
+    return true;
 }
 
 /** @return list<string> */
