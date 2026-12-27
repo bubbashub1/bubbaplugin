@@ -85,7 +85,14 @@ function bh_discovery_canonicalize_url(string $url): ?string
             $key = strtolower(rawurldecode(explode('=', $pair, 2)[0]));
             return !preg_match('/^(utm_[a-z0-9_]+|fbclid|gclid|msclkid|dclid|mc_cid|mc_eid)$/', $key);
         }));
-        sort($pairs, SORT_STRING);
+        $keys = array_map(static function (string $pair): string {
+            return strtolower(rawurldecode(explode('=', $pair, 2)[0]));
+        }, $pairs);
+        // Preserve ordering when a parameter is repeated; some endpoints use
+        // repeated-key order as meaningful input.
+        if (count($keys) === count(array_unique($keys))) {
+            sort($pairs, SORT_STRING);
+        }
         $query = implode('&', $pairs);
     }
 
