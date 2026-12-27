@@ -58,19 +58,30 @@ try{
  $aiStatus=!$aiEnabled?'disabled':(bh_research_ai_is_configured()?'ready':'missing_api_key');
  foreach($missing as $item){if(microtime(true)>$deadline||$requests >= $requestLimit)break;$row=$item['row'];$aid=(int)$row['id'];$title=trim((string)($row['title']??''));if($title==='')continue;
   try{
-   $parts=array_filter(['"'.$title.'"',$row['organiser_organisation_name']??'',$row['town']??'',$row['region']??'',$row['category']??'']);
-   // Never include the platform/brand name in external search keywords.
-   $query=trim(preg_replace('/\bBubba\s*Hub\b/i','',implode(' ',$parts))??implode(' ',$parts));
-   $query=trim(preg_replace('/\s+/',' ',$query)??$query);if($query==='')continue;
-   $rss='https://www.bing.com/search?format=rss&q='.rawurlencode($query);
-   $xmlText=$fetch($rss,1048576);$requests++;if($xmlText==='')continue;
-   libxml_use_internal_errors(true);$xml=simplexml_load_string($xmlText,'SimpleXMLElement',LIBXML_NONET|LIBXML_NOCDATA);libxml_clear_errors();if(!$xml||!isset($xml->channel->item))continue;
+   $queries=bh_research_build_queries($row);if(!$queries)continue;
+   $query=implode(' | ',$queries);$searchEntries=[];$seenSearchUrls=[];
+   foreach($queries as $searchQuery){
+    if($requests >= $requestLimit||microtime(true)>$deadline)break;
+    $rss='https://www.bing.com/search?format=rss&q='.rawurlencode($searchQuery);
+    $xmlText=$fetch($rss,1048576);$requests++;if($xmlText==='')continue;
+    libxml_use_internal_errors(true);$xml=simplexml_load_string($xmlText,'SimpleXMLElement',LIBXML_NONET|LIBXML_NOCDATA);libxml_clear_errors();
+    if(!$xml||!isset($xml->channel->item))continue;
+    foreach($xml->channel->item as $entry){
+     $resultUrl=trim((string)$entry->link);
+     if($resultUrl===''||isset($seenSearchUrls[$resultUrl]))continue;
+     $seenSearchUrls[$resultUrl]=true;
+     $searchEntries[]=['entry'=>$entry,'query'=>$searchQuery];
+    }
+   }
+   if(!$searchEntries)continue;
    $suggested=[];$sources=[];$aiSources=[];$resultCount=0;$aiSuggestionsForActivity=0;$identity=bh_research_identity_tokens($row);
-   foreach($xml->channel->item as $entry){if($resultCount>=4||$requests >= $requestLimit||microtime(true)>$deadline)break;$source=trim((string)$entry->link);if(!bh_safe_fetch_url_is_allowed($source))continue;$html=$fetch($source);$requests++;if($html==='')continue;$resultCount++;
+   foreach($searchEntries as $searchResult){if($resultCount>=4||$requests >= $requestLimit||microtime(true)>$deadline)break;$entry=$searchResult['entry'];$source=trim((string)$entry->link);if(!bh_safe_fetch_url_is_allowed($source))continue;$html=$fetch($source);$requests++;if($html==='')continue;$resultCount++;
+    $page=bh_research_extract_page_evidence($html);$pageTitle=$page['title'];$meta=$page['description'];$text=$page['text'];
     $dom=new DOMDocument();@$dom->loadHTML($html,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING);$xp=new DOMXPath($dom);
-    $meta='';foreach(["//meta[@name='description']/@content","//meta[@property='og:description']/@content"] as $path){$n=$xp->query($path)?->item(0);if($n){$meta=trim((string)$n->nodeValue);if($meta!=='')break;}}
-    $pageTitle=trim((string)($xp->query('//title')?->item(0)?->textContent??''));$text=html_entity_decode(strip_tags($html),ENT_QUOTES|ENT_HTML5,'UTF-8');$text=preg_replace('/\s+/u',' ',$text)??$text;$host=strtolower((string)parse_url($source,PHP_URL_HOST));$pageMatches=bh_research_page_matches_identity($pageTitle,$meta,$identity)&&!in_array($host,$blockedHosts,true);if(!$pageMatches)continue;$hostMatches=bh_research_host_matches_identity($host,$identity);
-    $propose=static function(string $field,string $value,string $url,string $reason)use(&$suggested,$hostMatches):void{$value=trim($value);if($value===''||isset($suggested[$field]))return;$confidence=bh_research_evidence_confidence($field,$hostMatches);if($confidence===0)return;$suggested[$field]=['value'=>substr($value,0,1200),'source_url'=>$url,'evidence'=>$reason,'confidence'=>$confidence,'source_type'=>$hostMatches?'likely_organiser_domain':'matching_third_party_page'];};
+    $host=strtolower((string)parse_url($source,PHP_URL_HOST));$hostBlocked=false;
+    foreach($blockedHosts as $blockedHost){if($host===$blockedHost||str_ends_with($host,'.'.$blockedHost)){$hostBlocked=true;break;}}
+    $pageMatches=bh_research_page_matches_identity($pageTitle,$meta,$identity)&&!$hostBlocked;if(!$pageMatches)continue;$hostMatches=bh_research_host_matches_identity($host,$identity);
+   $propose=static function(string $field,string $value,string $url,string $reason)use(&$suggested,$hostMatches):void{$value=trim($value);if($value===''||isset($suggested[$field]))return;$confidence=bh_research_evidence_confidence($field,$hostMatches);if($confidence===0)return;$suggested[$field]=['value'=>substr($value,0,1200),'source_url'=>$url,'evidence'=>$reason,'confidence'=>$confidence,'source_type'=>$hostMatches?'likely_organiser_domain':'matching_third_party_page'];};
     if($hostMatches&&in_array('website',$item['fields'],true))$propose('website','https://'.$host.'/',$source,'Likely organiser domain matched distinctive organisation/activity wording; inspect the linked source before approval.');
     if($pageMatches&&in_array('description',$item['fields'],true)&&$meta!=='')$propose('description',$meta,$source,'Page metadata description; check that it describes this activity.');
     if($pageMatches&&in_array('contact_email',$item['fields'],true)&&preg_match('/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i',$text,$m))$propose('contact_email',$m[0],$source,'Email address found in page text.');
@@ -83,7 +94,7 @@ try{
       if(in_array('booking_url',$item['fields'],true)&&preg_match('/book|booking|tickets|register|reserve|sign.?up/',$label)&&!in_array(strtolower((string)parse_url($abs,PHP_URL_HOST)),$blockedHosts,true))$propose('booking_url',$abs,$source,'Booking link found on a page matching the organisation name.');
      }
     }
-    $sources[]=['url'=>$source,'title'=>$pageTitle,'snippet'=>substr($meta,0,500),'identity_match'=>true];
+    $sources[]=['url'=>$source,'title'=>$pageTitle,'snippet'=>substr($meta,0,500),'search_query'=>$searchResult['query'],'identity_match'=>true];
     $aiSources[]=['url'=>$source,'title'=>$pageTitle,'excerpt'=>substr($text,0,3000),'host_matches_identity'=>$hostMatches];
    }
    $aiEligibleFields=array_values(array_diff(array_intersect(['description','age_range','contact_email','contact_phone','category','town','postcode'],$item['fields']),array_keys($suggested)));
@@ -114,7 +125,7 @@ try{
      }
     }catch(Throwable $aiError){$aiErrors++;error_log('Listing Research AI analysis unavailable for activity '.$aid.'. Deterministic evidence extraction will continue.');}
    }
-   if(!$suggested){$noResult=['activity_title'=>$title,'missing_fields'=>$item['fields'],'suggested_fields'=>[],'sources'=>$sources,'search_query'=>$query,'provider'=>$aiSuggestionsForActivity>0?'Bing RSS + public page metadata + OpenAI evidence analysis':'Bing RSS + public page metadata','evidence_note'=>'No usable missing-field suggestions were found. This attempt is recorded to avoid repeatedly searching the same listing.'];$insert->execute([$aid,json_encode($noResult,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE),'auto_research_no_suggestions',null,'resolved']);$processed++;continue;}
+   if(!$suggested){$noResult=['activity_title'=>$title,'missing_fields'=>$item['fields'],'suggested_fields'=>[],'sources'=>$sources,'search_query'=>$query,'search_queries'=>$queries,'provider'=>$aiSuggestionsForActivity>0?'Bing RSS + public page metadata + OpenAI evidence analysis':'Bing RSS + public page metadata','evidence_note'=>'No usable missing-field suggestions were found. This attempt is recorded to avoid repeatedly searching the same listing.'];$insert->execute([$aid,json_encode($noResult,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE),'auto_research_no_suggestions',null,'resolved']);$processed++;continue;}
    $candidate=['activity_title'=>$title,'missing_fields'=>$item['fields'],'suggested_fields'=>$suggested,'sources'=>$sources,'search_query'=>$query,'provider'=>$aiSuggestionsForActivity>0?'Bing RSS + public page metadata + OpenAI evidence analysis':'Bing RSS + public page metadata','evidence_note'=>'Automatically collected suggestions from public search results/pages. Values are unverified; inspect each source and approve or edit each field before applying. No listing data was changed.'];
    $json=json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);$sourceUrl=(string)array_values($suggested)[0]['source_url'];
    $find->execute([$aid]);$existing=$find->fetch(PDO::FETCH_ASSOC);
