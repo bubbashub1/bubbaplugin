@@ -85,7 +85,7 @@ function bh_research_build_queries(array $row): array
     $queries = [];
     if ($title !== '') {
         $queries[] = $clean(['"' . $title . '"', $organiser, $town, $region]);
-        $queries[] = $clean([$organiser !== '' ? '"' . $organiser . '"' : '', $town, $category, 'official website contact booking']);
+        if ($organiser !== '') $queries[] = $clean(['"' . $organiser . '"', $town, $category, 'official website contact booking']);
     }
     $unique = [];
     foreach ($queries as $query) {
@@ -132,4 +132,29 @@ function bh_research_extract_page_evidence(string $html): array
         'description' => substr($description, 0, 1000),
         'text' => substr(trim($text), 0, 12000),
     ];
+}
+
+
+/** Resolve only ordinary HTTPS links; reject credentials, fragments and unusual ports. */
+function bh_research_normalise_https_link(string $href, string $baseUrl = ''): string
+{
+    $href = trim(html_entity_decode($href, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+    if ($href === '' || preg_match('/^(?:javascript|data|mailto|tel):/i', $href)) return '';
+    if (str_starts_with($href, '//')) {
+        $href = 'https:' . $href;
+    } elseif (str_starts_with($href, '/')) {
+        $base = parse_url($baseUrl);
+        if (strtolower((string)($base['scheme'] ?? '')) !== 'https' || empty($base['host'])) return '';
+        $href = 'https://' . $base['host'] . $href;
+    } elseif (!preg_match('/^https:\\/\\//i', $href)) {
+        return '';
+    }
+
+    $parts = parse_url($href);
+    if (!is_array($parts) || strtolower((string)($parts['scheme'] ?? '')) !== 'https' || empty($parts['host'])) return '';
+    if (isset($parts['user']) || isset($parts['pass']) || isset($parts['fragment'])) return '';
+    if (isset($parts['port']) && (int)$parts['port'] !== 443) return '';
+    $host = strtolower(rtrim((string)$parts['host'], '.'));
+    if (!preg_match('/^(?=.{1,253}$)[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/', $host) || str_contains($host, '..')) return '';
+    return $href;
 }
