@@ -17,6 +17,13 @@ $cases = [
     ['organiser email confidence higher', bh_research_evidence_confidence('contact_email', true), 85],
 ];
 
+$failed = 0;
+foreach ($cases as [$label, $actual, $expected]) {
+    if ($actual !== $expected) {
+        fwrite(STDERR, "FAIL {$label}: got " . var_export($actual, true) . ", expected " . var_export($expected, true) . "\n");
+        $failed++;
+    } else echo "PASS {$label}\n";
+}
 $queryVariants = bh_research_build_queries([
     'title'=>'Baby Sensory with Little Acorns',
     'organiser_organisation_name'=>'Little Acorns',
@@ -40,11 +47,5 @@ if (class_exists('DOMDocument')) {
     else echo "PASS main page content retained\\n";
 }
 
-$failed = 0;
-foreach ($cases as [$label, $actual, $expected]) {
-    if ($actual !== $expected) {
-        fwrite(STDERR, "FAIL {$label}: got " . var_export($actual, true) . ", expected " . var_export($expected, true) . "\n");
-        $failed++;
-    } else echo "PASS {$label}\n";
-}
+
 exit($failed === 0 ? 0 : 1);
