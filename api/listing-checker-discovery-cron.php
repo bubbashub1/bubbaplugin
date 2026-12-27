@@ -47,6 +47,8 @@ try{
   $regions=json_decode((string)$term['regions_json'],true);if(!is_array($regions)||!$regions)$regions=['all'];
   $scope=in_array('all',$regions,true)?'Devon OR Cornwall':implode(' OR ',$regions);
   $queries=bh_discovery_build_queries((string)$term['term'],$scope);
+  // Rotate variants across runs so low request limits still explore all query styles.
+  $queries=bh_discovery_rotate_queries($queries,$runId+(int)$term['id']);
   $termAttempted=false;
   foreach($queries as $queryIndex=>$query){
    if(microtime(true)>$deadline||$requestsMade>=$requestLimit)break;
