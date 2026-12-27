@@ -47,6 +47,45 @@ $assert(bh_discovery_unwrap_search_url('https://www.bing.com/ck/a?u=invalid') ==
 $assert(bh_discovery_unwrap_search_url('javascript:alert(1)') === null, 'unsafe result schemes are rejected');
 
 $assert(bh_discovery_tokens('Baby sensory classes in Southampton') === ['baby','sensory','southampton'], 'tokenisation removes generic activity words');
+
+$baseCandidate = [
+    'title' => 'Little Explorers baby sensory classes',
+    'canonical_website' => 'https://littleexplorers.example/classes',
+    'verification' => ['page_title' => 'Little Explorers | Baby Sensory', 'schema_names' => ['Little Explorers'], 'schema_locations' => ['Southampton', 'Hampshire']],
+];
+$sameHostCandidate = [
+    'title' => 'Little Explorers weekly sessions',
+    'canonical_website' => 'https://www.littleexplorers.example/timetable',
+    'verification' => ['page_title' => 'Little Explorers Timetable', 'schema_names' => ['Little Explorers'], 'schema_locations' => ['Southampton']],
+];
+$sameHostMatch = bh_discovery_compare_candidates($baseCandidate, $sameHostCandidate);
+$assert(($sameHostMatch['match_type'] ?? '') === 'same_website', 'same organiser on another path and www hostname is flagged');
+$crossDomainCandidate = [
+    'title' => 'Little Explorers Southampton',
+    'canonical_website' => 'https://little-explorers-classes.example/',
+    'verification' => ['page_title' => 'Little Explorers', 'schema_names' => ['Little Explorers'], 'schema_locations' => ['Southampton']],
+];
+$crossDomainMatch = bh_discovery_compare_candidates($baseCandidate, $crossDomainCandidate);
+$assert(($crossDomainMatch['match_type'] ?? '') === 'same_name_and_location', 'same organiser name and structured location across domains is flagged');
+$genericCandidate = [
+    'title' => 'Baby sensory classes',
+    'canonical_website' => 'https://another.example/',
+    'verification' => ['page_title' => 'Baby Sensory Classes', 'schema_names' => [], 'schema_locations' => ['Southampton']],
+];
+$assert(bh_discovery_compare_candidates($baseCandidate, $genericCandidate) === null, 'generic activity wording alone does not trigger duplicate matching');
+$differentOrganiser = [
+    'title' => 'Little Learners',
+    'canonical_website' => 'https://learners.example/',
+    'verification' => ['page_title' => 'Little Learners', 'schema_names' => ['Little Learners'], 'schema_locations' => ['Southampton']],
+];
+$assert(bh_discovery_compare_candidates($baseCandidate, $differentOrganiser) === null, 'similar but distinct organiser names are not grouped');
+$otherTown = $crossDomainCandidate;
+$otherTown['verification']['schema_locations'] = ['Leeds'];
+$assert(bh_discovery_compare_candidates($baseCandidate, $otherTown) === null, 'different structured locations prevent cross-domain duplicate matching');
+$noStructuredLocation = $crossDomainCandidate;
+$noStructuredLocation['verification']['schema_locations'] = [];
+$assert(bh_discovery_compare_candidates($baseCandidate, $noStructuredLocation) === null, 'cross-domain name matches without corroborating location are not flagged');
+
 $html = '<!doctype html><html><head><title>Baby Sensory Southampton</title><meta name="description" content="Weekly baby sensory sessions in Southampton and Hampshire."><script type="application/ld+json">{"@context":"https://schema.org","@type":"LocalBusiness","name":"Little Explorers","description":"Baby sensory classes","address":{"@type":"PostalAddress","addressLocality":"Southampton","addressRegion":"Hampshire"}}</script></head><body><nav>Menu</nav><main><h1>Baby sensory sessions</h1><p>Join our weekly baby sensory classes in Southampton.</p></main><footer>Footer content should not affect matching</footer></body></html>';
 $evidence = bh_discovery_extract_page_evidence($html);
 $assert(($evidence['page_title'] ?? '') === 'Baby Sensory Southampton', 'page title is extracted');
