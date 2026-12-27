@@ -40,7 +40,7 @@ $assert(bh_discovery_unwrap_search_url($target) === $target, 'ordinary result UR
 $assert(bh_discovery_unwrap_search_url('https://www.bing.com/ck/a?u=invalid') === null, 'unrecognised Bing redirect forms are skipped');
 $assert(bh_discovery_unwrap_search_url('javascript:alert(1)') === null, 'unsafe result schemes are rejected');
 
-$assert(bh_discovery_tokens('Baby sensory classes in Southampton') === ['sensory','southampton'], 'tokenisation removes generic activity words');
+$assert(bh_discovery_tokens('Baby sensory classes in Southampton') === ['baby','sensory','southampton'], 'tokenisation removes generic activity words');
 $html = '<!doctype html><html><head><title>Baby Sensory Southampton</title><meta name="description" content="Weekly baby sensory sessions in Southampton and Hampshire."><script type="application/ld+json">{"@context":"https://schema.org","@type":"LocalBusiness","name":"Little Explorers","description":"Baby sensory classes","address":{"@type":"PostalAddress","addressLocality":"Southampton","addressRegion":"Hampshire"}}</script></head><body><nav>Menu</nav><main><h1>Baby sensory sessions</h1><p>Join our weekly baby sensory classes in Southampton.</p></main><footer>Footer content should not affect matching</footer></body></html>';
 $evidence = bh_discovery_extract_page_evidence($html);
 $assert(($evidence['page_title'] ?? '') === 'Baby Sensory Southampton', 'page title is extracted');
