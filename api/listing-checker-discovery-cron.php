@@ -61,7 +61,7 @@ try{
     if($body==='')throw new RuntimeException('Search provider request failed or returned an empty/non-success response.');
     libxml_use_internal_errors(true);$xml=simplexml_load_string($body,'SimpleXMLElement',LIBXML_NONET|LIBXML_NOCDATA);libxml_clear_errors();
     if(!$xml||!isset($xml->channel->item))throw new RuntimeException('Search provider response was not valid RSS.');
-    $queriesCompleted++;$count=0;
+    $queriesCompleted++;$count=0;$verifiedThisQuery=0;
     foreach($xml->channel->item as $entry){
      if($count>=10)break;
      $title=trim((string)$entry->title);$searchResultUrl=trim((string)$entry->link);$snippet=trim(strip_tags((string)$entry->description));
@@ -80,10 +80,12 @@ try{
       $verification['fetch_status']='https_required';$verification['assessment_note']='The result is not HTTPS. The checker does not downgrade to plain HTTP.';$verificationSkipped++;
      }elseif($verificationRequestsMade >= $verificationRequestLimit){
       $verification['fetch_status']='budget_exhausted';$verificationSkipped++;
+     }elseif($verifiedThisQuery>=2){
+      $verification['fetch_status']='per_query_limit';$verificationSkipped++;
      }elseif(!bh_safe_fetch_url_is_allowed($source)){
       $verification['fetch_status']='url_rejected';$verification['assessment_note']='The URL or its DNS resolution did not pass the public HTTPS safety checks.';$verificationSkipped++;
      }else{
-      $pageHtml=bh_safe_https_fetch($source,524288);$verificationRequestsMade++;
+      $pageHtml=bh_safe_https_fetch($source,524288);$verificationRequestsMade++;$verifiedThisQuery++;
       if($pageHtml===''){
        $verification['fetch_status']='fetch_failed';$verification['assessment_note']='The public page could not be fetched safely. Redirects and non-success responses are not followed.';
       }else{
@@ -116,7 +118,7 @@ try{
   if($termAttempted){$touch->execute([(int)$term['id']]);$processed++;}
  }
  $remaining=(int)$db->query('SELECT COUNT(*) FROM bh_listing_discovery_terms WHERE enabled=1')->fetchColumn();
- $summary=json_encode(['processed_terms'=>$processed,'queries_completed'=>$queriesCompleted,'search_requests_made'=>$searchRequestsMade,'verification_requests_made'=>$verificationRequestsMade,'requests_made'=>$searchRequestsMade+$verificationRequestsMade,'pages_fetched'=>$verificationFetched,'strong_relevance_signals'=>$verificationStrong,'possible_relevance_signals'=>$verificationPossible,'weak_relevance_signals'=>$verificationWeak,'verification_skipped'=>$verificationSkipped,'candidates_added'=>$candidates,'already_seen'=>$duplicates,'already_listed'=>$alreadyListed,'errors'=>$errors,'enabled_terms'=>$remaining,'request_limit'=>$requestLimit]);
+ $summary=json_encode(['processed_terms'=>$processed,'queries_completed'=>$queriesCompleted,'search_requests_made'=>$searchRequestsMade,'verification_requests_made'=>$verificationRequestsMade,'requests_made'=>$searchRequestsMade+$verificationRequestsMade,'pages_fetched'=>$verificationFetched,'strong_relevance_signals'=>$verificationStrong,'possible_relevance_signals'=>$verificationPossible,'weak_relevance_signals'=>$verificationWeak,'verification_skipped'=>$verificationSkipped,'verification_per_query_limit'=>2,'candidates_added'=>$candidates,'already_seen'=>$duplicates,'already_listed'=>$alreadyListed,'errors'=>$errors,'enabled_terms'=>$remaining,'request_limit'=>$requestLimit]);
  $finish=$db->prepare("UPDATE bh_listing_check_runs SET status='completed',finished_at=NOW(),processed_count=?,error_count=?,summary_json=? WHERE id=?");$finish->execute([$processed,$errors,$summary,$runId]);echo $summary."\n";
 }catch(Throwable $e){if($runId){$s=$db->prepare("UPDATE bh_listing_check_runs SET status='failed',finished_at=NOW(),summary_json=? WHERE id=?");$s->execute([json_encode(['error'=>$e->getMessage()]),$runId]);}error_log('Listing discovery worker: '.$e->getMessage());fwrite(STDERR,"Discovery worker failed; see PHP error log\n");exit(1);}
 finally{$db->query("SELECT RELEASE_LOCK('bh_listing_checker_discovery')");}
