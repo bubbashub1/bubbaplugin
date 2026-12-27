@@ -8,6 +8,8 @@ $cases = [
     ['page rejects generic wording', bh_research_page_matches_identity('Baby classes for everyone','Fun activities for children',['little','acorns']), false],
     ['page needs meaningful overlap', bh_research_page_matches_identity('Little Acorns','Local classes',['little','acorns','sensory','dance']), false],
     ['host matches organiser', bh_research_host_matches_identity('www.little-acorns.co.uk',['little','acorns']), true],
+    ['hyphenated host matches complete words', bh_research_host_matches_identity('little-acorns.example.co.uk',['little','acorns']), true],
+    ['host rejects partial token collision', bh_research_host_matches_identity('www.cornish-classes.co.uk',['acorns']), false],
     ['directory host does not match organiser', bh_research_host_matches_identity('www.yell.com',['little','acorns']), false],
     ['website confidence requires domain match', bh_research_evidence_confidence('website', false), 0],
     ['website confidence for matching domain', bh_research_evidence_confidence('website', true), 90],
