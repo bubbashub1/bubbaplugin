@@ -14,8 +14,7 @@ function bh_discovery_tokens(string $text): array
     $stop = [
         'the','and','for','with','from','into','your','our','you','are','was','were',
         'activity','activities','class','classes','group','groups','session','sessions',
-        'baby','babies','toddler','toddlers','child','children','family','families',
-        'parent','parents','under','over','years','year','old','of','in','at','to',
+        'under','over','years','year','old','of','in','at','to',
         'a','an','on','by','or','near','all','uk','online','book','booking'
     ];
     $tokens = [];
