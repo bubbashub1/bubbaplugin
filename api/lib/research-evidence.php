@@ -37,11 +37,17 @@ function bh_research_host_matches_identity(string $host, array $tokens): bool
     $host = strtolower(trim($host, ". "));
     $labels = explode('.', $host);
     $labels = array_values(array_diff($labels, ['www','co','org','com','net','uk','ac','gov','online','site']));
+    // Match complete hostname words only. Substring matching can wrongly treat
+    // an unrelated domain (for example "corn" inside "acorns") as the organiser.
+    $hostWords = [];
+    foreach ($labels as $label) {
+        foreach (preg_split('/[^a-z0-9]+/', $label, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $word) {
+            $hostWords[$word] = true;
+        }
+    }
     $distinctive = array_values(array_filter($tokens, static fn(string $token): bool => strlen($token) >= 4));
     foreach ($distinctive as $token) {
-        foreach ($labels as $label) {
-            if (str_contains($label, $token) || str_contains($token, $label)) return true;
-        }
+        if (isset($hostWords[$token])) return true;
     }
     return false;
 }
