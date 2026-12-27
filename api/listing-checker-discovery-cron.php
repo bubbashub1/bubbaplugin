@@ -47,10 +47,10 @@ try{
   $regions=json_decode((string)$term['regions_json'],true);if(!is_array($regions)||!$regions)$regions=['all'];
   $scope=in_array('all',$regions,true)?'Devon OR Cornwall':implode(' OR ',$regions);
   $queries=bh_discovery_build_queries((string)$term['term'],$scope);
-  $termSucceeded=false;
+  $termAttempted=false;
   foreach($queries as $queryIndex=>$query){
    if(microtime(true)>$deadline||$requestsMade>=$requestLimit)break;
-   $requestsMade++;
+   $requestsMade++;$termAttempted=true;
    try{
     $url='https://www.bing.com/search?format=rss&q='.rawurlencode($query);
     // Use the same SSRF-resistant, pinned-IP HTTPS client as Missing-information Research.
@@ -58,7 +58,7 @@ try{
     if($body==='')throw new RuntimeException('Search provider request failed or returned an empty/non-success response.');
     libxml_use_internal_errors(true);$xml=simplexml_load_string($body,'SimpleXMLElement',LIBXML_NONET|LIBXML_NOCDATA);libxml_clear_errors();
     if(!$xml||!isset($xml->channel->item))throw new RuntimeException('Search provider response was not valid RSS.');
-    $queriesCompleted++;$termSucceeded=true;$count=0;
+    $queriesCompleted++;$count=0;
     foreach($xml->channel->item as $entry){
      if($count>=10)break;
      $title=trim((string)$entry->title);$searchResultUrl=trim((string)$entry->link);$snippet=trim(strip_tags((string)$entry->description));
@@ -76,7 +76,7 @@ try{
     }
    }catch(Throwable $e){$errors++;error_log('Listing discovery term '.(int)$term['id'].' query '.($queryIndex+1).': '.$e->getMessage());}
   }
-  if($termSucceeded){$touch->execute([(int)$term['id']]);$processed++;}
+  if($termAttempted){$touch->execute([(int)$term['id']]);$processed++;}
  }
  $remaining=(int)$db->query('SELECT COUNT(*) FROM bh_listing_discovery_terms WHERE enabled=1')->fetchColumn();
  $summary=json_encode(['processed_terms'=>$processed,'queries_completed'=>$queriesCompleted,'requests_made'=>$requestsMade,'candidates_added'=>$candidates,'already_seen'=>$duplicates,'already_listed'=>$alreadyListed,'errors'=>$errors,'enabled_terms'=>$remaining,'request_limit'=>$requestLimit]);
