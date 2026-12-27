@@ -37,6 +37,15 @@ if (str_contains(implode(' ', $queryVariants), 'Bubba Hub')) { fwrite(STDERR, "F
 else echo "PASS platform name excluded from research queries\\n";
 if (count(bh_research_build_queries(['title'=>'Only activity'])) !== 1) { fwrite(STDERR, "FAIL one useful query built without organiser\\n"); $failed = 1; }
 else echo "PASS one useful query built without organiser\\n";
+
+if (bh_research_normalise_https_link('/book-now', 'https://littleacorns.example/classes') !== 'https://littleacorns.example/book-now') { fwrite(STDERR, "FAIL relative HTTPS booking link resolved safely\\n"); $failed = 1; }
+else echo "PASS relative HTTPS booking link resolved safely\\n";
+if (bh_research_normalise_https_link('javascript:alert(1)', 'https://littleacorns.example/') !== '') { fwrite(STDERR, "FAIL javascript link rejected\\n"); $failed = 1; }
+else echo "PASS javascript link rejected\\n";
+if (bh_research_normalise_https_link('http://booking.example/') !== '') { fwrite(STDERR, "FAIL insecure HTTP link rejected\\n"); $failed = 1; }
+else echo "PASS insecure HTTP link rejected\\n";
+if (bh_research_normalise_https_link('https://user:pass@booking.example/') !== '') { fwrite(STDERR, "FAIL credential-bearing link rejected\\n"); $failed = 1; }
+else echo "PASS credential-bearing link rejected\\n";
 if (class_exists('DOMDocument')) {
     $page = bh_research_extract_page_evidence('<html><head><title>Little Acorns</title><meta name="description" content="Local classes"></head><body><nav>Irrelevant menu email menu@example.test</nav><main>Contact hello@example.test for sessions.</main><script>ignore@example.test</script><footer>Footer phone 02000000000</footer></body></html>');
     if ($page['title'] !== 'Little Acorns' || $page['description'] !== 'Local classes') { fwrite(STDERR, "FAIL page title and description extracted\\n"); $failed = 1; }
