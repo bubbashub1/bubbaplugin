@@ -74,7 +74,7 @@ jobs:
             ALTER TABLE bh_listing_check_runs MODIFY COLUMN check_type ENUM('health','discovery') NOT NULL;
             ALTER TABLE bh_listing_check_findings MODIFY COLUMN check_type ENUM('health','discovery') NOT NULL;
             UPDATE bh_listing_checker_settings SET setting_value='1' WHERE setting_key IN ('health_enabled','discovery_enabled');
-            DELETE FROM bh_listing_checker_settings WHERE setting_key IN ('research_enabled','research_paused','research_run_now','research_batch_size');
+            DELETE FROM bh_listing_checker_settings WHERE setting_key IN ('research_enabled','research_paused','research_run_now','research_batch_size','research_ai_enabled');
             INSERT INTO bh_listing_check_runs(check_type,status) VALUES ('health','completed'),('discovery','completed');
             INSERT INTO bh_listing_check_findings(check_type,finding_type) VALUES ('health','legacy_health'),('discovery','legacy_discovery');
           "
