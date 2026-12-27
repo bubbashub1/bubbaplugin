@@ -9,11 +9,13 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__.'/db.php';
 require_once __DIR__.'/lib/safe-fetch.php';
 require_once __DIR__.'/lib/research-evidence.php';
+require_once __DIR__.'/lib/research-ai.php';
 $db=bh_mysql();
 $required=['bh_listing_checker_settings','bh_listing_check_runs','bh_listing_check_findings','bh_activities'];
 foreach($required as $table){$q=$db->query('SHOW TABLES LIKE '.$db->quote($table));if(!$q->fetchColumn()){fwrite(STDERR,"Required Listing Checker table missing: ".$table."\n");exit(2);}}
 $settings=[];foreach($db->query('SELECT setting_key,setting_value FROM bh_listing_checker_settings')->fetchAll(PDO::FETCH_ASSOC) as $r)$settings[$r['setting_key']]=$r['setting_value'];
 $get=static fn(string $k,string $d='')=>(string)($settings[$k]??$d);
+$aiEnabled=$get('research_ai_enabled','0')==='1';
 if($get('research_enabled','0')!=='1'){echo "Missing-information research disabled\n";exit;}
 if($get('research_paused','0')==='1'){echo "Missing-information research paused\n";exit;}
 $manual=$get('research_run_now','0')==='1';
@@ -52,7 +54,8 @@ try{
  $validUkPhone=static function(string $raw): bool{$digits=preg_replace('/\\D+/','',$raw)??'';if(str_starts_with($digits,'0044'))$digits='0'.substr($digits,4);elseif(str_starts_with($digits,'44')&&strlen($digits)>=11)$digits='0'.substr($digits,2);if(strlen($digits)<10||strlen($digits)>11||!preg_match('/^0[1235789]/',$digits)||preg_match('/^(\\d)\\1+$/',$digits))return false;return true;};
  $blockedHosts=['facebook.com','www.facebook.com','m.facebook.com','secure.facebook.com','instagram.com','www.instagram.com','babycentre.co.uk','www.babycentre.co.uk','visitcornwall.com','www.visitcornwall.com','bing.com','www.bing.com','google.com','www.google.com','yell.com','www.yell.com','cylex-uk.co.uk','thomsonlocal.com','192.com','netmums.com','www.netmums.com','tripadvisor.co.uk','www.tripadvisor.co.uk','tripadvisor.com','daynurseries.co.uk','www.daynurseries.co.uk','childcare.co.uk','www.childcare.co.uk','whatson4kids.co.uk','www.whatson4kids.co.uk','mumsnet.com','www.mumsnet.com'];
  $fetch=static fn(string $url,int $cap=1048576): string=>bh_safe_https_fetch($url,$cap);
- $processed=0;$suggestions=0;$requests=0;$errors=0;
+ $processed=0;$suggestions=0;$requests=0;$errors=0;$aiCalls=0;$aiSuggestions=0;$aiErrors=0;
+ $aiStatus=!$aiEnabled?'disabled':(bh_research_ai_is_configured()?'ready':'missing_api_key');
  foreach($missing as $item){if(microtime(true)>$deadline||$requests >= $requestLimit)break;$row=$item['row'];$aid=(int)$row['id'];$title=trim((string)($row['title']??''));if($title==='')continue;
   try{
    $parts=array_filter(['"'.$title.'"',$row['organiser_organisation_name']??'',$row['town']??'',$row['region']??'',$row['category']??'']);
@@ -62,7 +65,7 @@ try{
    $rss='https://www.bing.com/search?format=rss&q='.rawurlencode($query);
    $xmlText=$fetch($rss,1048576);$requests++;if($xmlText==='')continue;
    libxml_use_internal_errors(true);$xml=simplexml_load_string($xmlText,'SimpleXMLElement',LIBXML_NONET|LIBXML_NOCDATA);libxml_clear_errors();if(!$xml||!isset($xml->channel->item))continue;
-   $suggested=[];$sources=[];$resultCount=0;$identity=bh_research_identity_tokens($row);
+   $suggested=[];$sources=[];$aiSources=[];$resultCount=0;$identity=bh_research_identity_tokens($row);
    foreach($xml->channel->item as $entry){if($resultCount>=4||$requests >= $requestLimit||microtime(true)>$deadline)break;$source=trim((string)$entry->link);if(!bh_safe_fetch_url_is_allowed($source))continue;$html=$fetch($source);$requests++;if($html==='')continue;$resultCount++;
     $dom=new DOMDocument();@$dom->loadHTML($html,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING);$xp=new DOMXPath($dom);
     $meta='';foreach(["//meta[@name='description']/@content","//meta[@property='og:description']/@content"] as $path){$n=$xp->query($path)?->item(0);if($n){$meta=trim((string)$n->nodeValue);if($meta!=='')break;}}
@@ -81,8 +84,32 @@ try{
      }
     }
     $sources[]=['url'=>$source,'title'=>$pageTitle,'snippet'=>substr($meta,0,500),'identity_match'=>true];
+    $aiSources[]=['url'=>$source,'title'=>$pageTitle,'excerpt'=>substr($text,0,3000),'host_matches_identity'=>$hostMatches];
    }
-   if(!$suggested){$noResult=['activity_title'=>$title,'missing_fields'=>$item['fields'],'suggested_fields'=>[],'sources'=>$sources,'search_query'=>$query,'provider'=>'Bing RSS + public page metadata','evidence_note'=>'No usable missing-field suggestions were found. This attempt is recorded to avoid repeatedly searching the same listing.'];$insert->execute([$aid,json_encode($noResult,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE),'auto_research_no_suggestions',null,'resolved']);$processed++;continue;}
+   if($aiEnabled && $aiStatus==='ready' && $aiCalls<3 && $aiSources && $requests<$requestLimit){
+    $aiCalls++;$requests++;
+    try{
+     $aiResult=bh_research_ai_analyse($row,$item['fields'],$aiSources);
+     foreach($aiResult as $field=>$candidate){
+      if(isset($suggested[$field]))continue;
+      $sourceIndex=(int)($candidate['source_index']??-1);$aiSource=$aiSources[$sourceIndex]??null;
+      if(!is_array($aiSource))continue;
+      $hostMatches=!empty($aiSource['host_matches_identity']);
+      $confidence=bh_research_evidence_confidence((string)$field,$hostMatches);
+      if($confidence<1)continue;
+      $suggested[$field]=[
+       'value'=>substr((string)$candidate['value'],0,1200),
+       'source_url'=>(string)$aiSource['url'],
+       'evidence'=>'AI extracted this exact value from the cited page text: '.substr((string)$candidate['evidence_quote'],0,500),
+       'confidence'=>$confidence,
+       'source_type'=>$hostMatches?'likely_organiser_domain':'matching_third_party_page',
+       'analysis_method'=>'openai_structured_evidence'
+      ];
+      $aiSuggestions++;
+     }
+    }catch(Throwable $aiError){$aiErrors++;error_log('Listing Research AI analysis unavailable for activity '.$aid.'. Deterministic evidence extraction will continue.');}
+   }
+   if(!$suggested){$noResult=['activity_title'=>$title,'missing_fields'=>$item['fields'],'suggested_fields'=>[],'sources'=>$sources,'search_query'=>$query,'provider'=>$aiSuggestions>0?'Bing RSS + public page metadata + OpenAI evidence analysis':'Bing RSS + public page metadata','evidence_note'=>'No usable missing-field suggestions were found. This attempt is recorded to avoid repeatedly searching the same listing.'];$insert->execute([$aid,json_encode($noResult,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE),'auto_research_no_suggestions',null,'resolved']);$processed++;continue;}
    $candidate=['activity_title'=>$title,'missing_fields'=>$item['fields'],'suggested_fields'=>$suggested,'sources'=>$sources,'search_query'=>$query,'provider'=>'Bing RSS + public page metadata','evidence_note'=>'Automatically collected suggestions from public search results/pages. Values are unverified; inspect each source and approve or edit each field before applying. No listing data was changed.'];
    $json=json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);$sourceUrl=(string)array_values($suggested)[0]['source_url'];
    $find->execute([$aid]);$existing=$find->fetch(PDO::FETCH_ASSOC);
@@ -91,7 +118,7 @@ try{
    $suggestions++;$processed++;
   }catch(Throwable $e){$errors++;error_log('Missing-information research activity '.$aid.': '.$e->getMessage());}
  }
- $summary=json_encode(['listings_considered'=>count($missing),'processed'=>$processed,'suggestions_saved'=>$suggestions,'external_requests'=>$requests,'errors'=>$errors,'remaining_limit'=>$requestLimit-$requests]);
+ $summary=json_encode(['listings_considered'=>count($missing),'processed'=>$processed,'suggestions_saved'=>$suggestions,'external_requests'=>$requests,'errors'=>$errors,'ai_enabled'=>$aiEnabled,'ai_status'=>$aiStatus,'ai_calls'=>$aiCalls,'ai_suggestions'=>$aiSuggestions,'ai_errors'=>$aiErrors,'remaining_limit'=>$requestLimit-$requests]);
  $finish=$db->prepare("UPDATE bh_listing_check_runs SET status='completed',finished_at=NOW(),processed_count=?,error_count=?,summary_json=? WHERE id=?");$finish->execute([$processed,$errors,$summary,$runId]);$stamp=$db->prepare("INSERT INTO bh_listing_checker_settings(setting_key,setting_value) VALUES('research_last_run_at',?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)");$stamp->execute([$now->format('Y-m-d H:i:s')]);echo $summary."\n";
 }catch(Throwable $e){if($runId){$u=$db->prepare("UPDATE bh_listing_check_runs SET status='failed',finished_at=NOW(),summary_json=? WHERE id=?");$u->execute([json_encode(['error'=>$e->getMessage()]),$runId]);}error_log('Missing-information research worker: '.$e->getMessage());fwrite(STDERR,"Research worker failed; see PHP error log\n");exit(1);}
 finally{$db->query("SELECT RELEASE_LOCK('bh_listing_missing_research')");}
