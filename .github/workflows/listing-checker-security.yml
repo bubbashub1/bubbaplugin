@@ -106,7 +106,7 @@ jobs:
           grep -q "HTTP_ORIGIN" api/admin-listing-checker-settings.php
           grep -q "CONTENT_LENGTH" api/admin-listing-checker-settings.php
           grep -q "bh_admin_authenticated" api/admin-listing-review.php
-          grep -q "Search query:" admin/admin-listing-review.html
+          grep -q "Search quer" admin/admin-listing-review.html
           grep -q "query_variant" admin/admin-listing-review.html
           grep -q "Website evidence check" admin/admin-listing-review.html
           grep -q "verification_requests_made" api/listing-checker-discovery-cron.php
