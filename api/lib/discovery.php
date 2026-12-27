@@ -29,6 +29,13 @@ function bh_discovery_build_queries(string $term, string $scope): array
     return array_values($unique);
 }
 
+function bh_discovery_request_budgets(int $requestLimit): array
+{
+    $limit = max(1, min(200, $requestLimit));
+    $search = max(1, (int)floor($limit * 0.7));
+    return ['search' => $search, 'verification' => $limit - $search, 'total' => $limit];
+}
+
 function bh_discovery_rotate_queries(array $queries, int $offset): array
 {
     $count = count($queries);
