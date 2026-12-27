@@ -19,6 +19,12 @@ $assert(str_contains($queries[1], '"baby sensory"'), 'second query uses exact ph
 $assert(str_contains($queries[2], 'timetable booking venue organiser'), 'third query targets practical organiser details');
 $assert(bh_discovery_build_queries('', 'Devon') === [], 'blank terms are ignored');
 $assert(bh_discovery_build_queries('baby groups', '') === [], 'blank location scopes are ignored');
+$budgets = bh_discovery_request_budgets(30);
+$assert($budgets === ['search'=>21,'verification'=>9,'total'=>30], 'request budget reserves a bounded share for page verification');
+$smallBudgets = bh_discovery_request_budgets(2);
+$assert($smallBudgets === ['search'=>1,'verification'=>1,'total'=>2], 'small request budgets still permit one verification request');
+$assert(array_sum([$budgets['search'],$budgets['verification']]) === $budgets['total'], 'search and verification budgets never exceed the configured limit');
+
 $rotated = bh_discovery_rotate_queries($queries, 1);
 $assert(array_keys($rotated) === [1, 2, 0], 'query rotation preserves original variant identifiers');
 $assert($rotated[1] === $queries[1], 'query rotation starts at the selected variant');
