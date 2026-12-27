@@ -106,6 +106,7 @@ jobs:
           grep -q "preg_replace" api/listing-checker-research-cron.php
           grep -q "Bubba" api/listing-checker-research-cron.php
           grep -q "suggested_fields" api/listing-checker-research-cron.php
+          grep -Fq "finding_type='auto_research_suggestions' AND review_status IN('new','follow_up')" api/listing-checker-research-cron.php
           ! grep -q "UPDATE bh_activities" api/listing-checker-research-cron.php
           grep -q "auto_research_suggestions" api/listing-checker-research-cron.php
           grep -q "No listing data was changed" api/listing-checker-research-cron.php
