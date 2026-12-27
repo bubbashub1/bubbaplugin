@@ -73,13 +73,14 @@ function bh_discovery_extract_page_evidence(string $html): array
                         if (is_string($type)) { $type = preg_replace('#^.*/#', '', trim($type)) ?? trim($type); if (preg_match('/^[A-Za-z][A-Za-z0-9]{0,60}$/', $type)) $schemaTypes[$type] = true; }
                     }
                 }
-                foreach (['name' => &$schemaNames, 'description' => &$schemaDescriptions] as $key => &$target) {
-                    if (isset($item[$key]) && is_string($item[$key])) {
-                        $value = trim($item[$key]);
-                        if ($value !== '') $target[$value] = true;
-                    }
+                if (isset($item['name']) && is_string($item['name'])) {
+                    $value = trim($item['name']);
+                    if ($value !== '') $schemaNames[$value] = true;
                 }
-                unset($target);
+                if (isset($item['description']) && is_string($item['description'])) {
+                    $value = trim($item['description']);
+                    if ($value !== '') $schemaDescriptions[$value] = true;
+                }
                 if (isset($item['address'])) {
                     $address = $item['address'];
                     if (is_string($address)) {
