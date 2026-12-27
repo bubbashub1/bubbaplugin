@@ -144,27 +144,8 @@ function bh_discovery_unwrap_search_url(string $url): ?string
  * Extract a conservative organiser identity from a Discovery candidate.
  * Prefer Schema.org names; fall back to the fetched page title, then result title.
  */
-function bh_discovery_candidate_name_tokens(array $candidate): array
+function bh_discovery_text_name_tokens(string $name): array
 {
-    $verification = is_array($candidate['verification'] ?? null) ? $candidate['verification'] : [];
-    $names = is_array($verification['schema_names'] ?? null) ? $verification['schema_names'] : [];
-    $name = '';
-    foreach ($names as $schemaName) {
-        if (is_string($schemaName) && trim($schemaName) !== '') {
-            $name = trim($schemaName);
-            break;
-        }
-    }
-    if ($name === '') {
-        $name = trim((string)($verification['page_title'] ?? ''));
-    }
-    if ($name === '') {
-        $name = trim((string)($candidate['title'] ?? ''));
-    }
-    if ($name === '') {
-        return [];
-    }
-
     $name = strtolower(html_entity_decode($name, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
     preg_match_all('/[a-z0-9]{3,}/', $name, $matches);
     $generic = [
@@ -179,6 +160,32 @@ function bh_discovery_candidate_name_tokens(array $candidate): array
     })));
     sort($tokens);
     return $tokens;
+}
+
+/**
+ * Keep distinct Schema.org names separate: JSON-LD may describe both an event
+ * and its organiser, and combining those names would create false matches.
+ */
+function bh_discovery_candidate_name_token_sets(array $candidate): array
+{
+    $verification = is_array($candidate['verification'] ?? null) ? $candidate['verification'] : [];
+    $names = is_array($verification['schema_names'] ?? null) ? $verification['schema_names'] : [];
+    $names[] = (string)($verification['page_title'] ?? '');
+    $names[] = (string)($candidate['title'] ?? '');
+
+    $sets = [];
+    foreach ($names as $name) {
+        if (!is_string($name) || trim($name) === '') {
+            continue;
+        }
+        $tokens = bh_discovery_text_name_tokens($name);
+        if (count($tokens) < 2) {
+            continue;
+        }
+        $key = implode('|', $tokens);
+        $sets[$key] = $tokens;
+    }
+    return array_slice(array_values($sets), 0, 7);
 }
 
 /** Return a normalised hostname without the conventional www prefix. */
@@ -216,16 +223,26 @@ function bh_discovery_candidate_location_tokens(array $candidate): array
  */
 function bh_discovery_compare_candidates(array $candidate, array $existing): ?array
 {
-    $newNames = bh_discovery_candidate_name_tokens($candidate);
-    $oldNames = bh_discovery_candidate_name_tokens($existing);
-    if (count($newNames) < 2 || count($oldNames) < 2) {
+    $newNameSets = bh_discovery_candidate_name_token_sets($candidate);
+    $oldNameSets = bh_discovery_candidate_name_token_sets($existing);
+    if (!$newNameSets || !$oldNameSets) {
         return null;
     }
 
-    $intersection = array_values(array_intersect($newNames, $oldNames));
-    $union = array_values(array_unique(array_merge($newNames, $oldNames)));
-    $similarity = count($union) > 0 ? count($intersection) / count($union) : 0.0;
-    if ($similarity < 0.8 || count($intersection) < 2) {
+    $similarity = 0.0;
+    $sharedNameTokens = 0;
+    foreach ($newNameSets as $newNames) {
+        foreach ($oldNameSets as $oldNames) {
+            $intersection = array_values(array_intersect($newNames, $oldNames));
+            $union = array_values(array_unique(array_merge($newNames, $oldNames)));
+            $score = count($union) > 0 ? count($intersection) / count($union) : 0.0;
+            if ($score > $similarity) {
+                $similarity = $score;
+                $sharedNameTokens = count($intersection);
+            }
+        }
+    }
+    if ($similarity < 0.8 || $sharedNameTokens < 2) {
         return null;
     }
 
