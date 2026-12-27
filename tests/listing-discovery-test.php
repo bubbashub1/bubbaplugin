@@ -18,6 +18,10 @@ $assert(str_contains($queries[1], '"baby sensory"'), 'second query uses exact ph
 $assert(str_contains($queries[2], 'timetable booking venue organiser'), 'third query targets practical organiser details');
 $assert(bh_discovery_build_queries('', 'Devon') === [], 'blank terms are ignored');
 $assert(bh_discovery_build_queries('baby groups', '') === [], 'blank location scopes are ignored');
+$rotated = bh_discovery_rotate_queries($queries, 1);
+$assert(array_keys($rotated) === [1, 2, 0], 'query rotation preserves original variant identifiers');
+$assert($rotated[1] === $queries[1], 'query rotation starts at the selected variant');
+$assert(bh_discovery_rotate_queries($queries, 3) === $queries, 'query rotation wraps after all variants');
 
 $canonical = bh_discovery_canonicalize_url('HTTPS://Example.COM:443/classes/?utm_source=bing&b=2&a=1&fbclid=abc');
 $assert($canonical === 'https://example.com/classes?a=1&b=2', 'canonical URL lowercases host, removes default port/tracking and sorts query parameters');
