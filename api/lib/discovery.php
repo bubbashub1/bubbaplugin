@@ -23,7 +23,7 @@ function bh_discovery_build_queries(string $term, string $scope): array
     foreach ($queries as $query) {
         $query = trim(preg_replace('/\\s+/u', ' ', $query) ?? $query);
         if ($query !== '') {
-            $unique[mb_strtolower($query, 'UTF-8')] = $query;
+            $unique[strtolower($query)] = $query;
         }
     }
     return array_values($unique);
