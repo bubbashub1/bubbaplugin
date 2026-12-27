@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../api/lib/discovery.php';
+require_once __DIR__ . '/../api/lib/discovery-evidence.php';
 
 $tests = 0;
 $assert = static function (bool $condition, string $message) use (&$tests): void {
@@ -38,5 +39,24 @@ $assert(bh_discovery_unwrap_search_url($bing) === $target, 'Bing a1 redirect is 
 $assert(bh_discovery_unwrap_search_url($target) === $target, 'ordinary result URLs are retained');
 $assert(bh_discovery_unwrap_search_url('https://www.bing.com/ck/a?u=invalid') === null, 'unrecognised Bing redirect forms are skipped');
 $assert(bh_discovery_unwrap_search_url('javascript:alert(1)') === null, 'unsafe result schemes are rejected');
+
+$assert(bh_discovery_tokens('Baby sensory classes in Southampton') === ['sensory','southampton'], 'tokenisation removes generic activity words');
+$html = '<!doctype html><html><head><title>Baby Sensory Southampton</title><meta name="description" content="Weekly baby sensory sessions in Southampton and Hampshire."><script type="application/ld+json">{"@context":"https://schema.org","@type":"LocalBusiness","name":"Little Explorers","description":"Baby sensory classes","address":{"@type":"PostalAddress","addressLocality":"Southampton","addressRegion":"Hampshire"}}</script></head><body><nav>Menu</nav><main><h1>Baby sensory sessions</h1><p>Join our weekly baby sensory classes in Southampton.</p></main><footer>Footer content should not affect matching</footer></body></html>';
+$evidence = bh_discovery_extract_page_evidence($html);
+$assert(($evidence['page_title'] ?? '') === 'Baby Sensory Southampton', 'page title is extracted');
+$assert(str_contains((string)($evidence['description'] ?? ''), 'Southampton'), 'meta description is extracted');
+$assert(in_array('LocalBusiness', $evidence['schema_types'] ?? [], true), 'JSON-LD business type is extracted');
+$assert(in_array('Southampton', $evidence['schema_locations'] ?? [], true), 'JSON-LD locality is extracted');
+$assert(!str_contains((string)($evidence['text_excerpt'] ?? ''), 'Footer content'), 'navigation and footer text are excluded from page evidence');
+$localAssessment = bh_discovery_assess_page_evidence('baby sensory', ['Southampton'], $evidence);
+$assert($localAssessment['relevance_level'] === 'strong', 'matching activity and location evidence produce strong relevance signals');
+$assert($localAssessment['region_match_found'] === true, 'matching region is identified');
+$wrongArea = bh_discovery_assess_page_evidence('baby sensory', ['Leeds'], $evidence);
+$assert($wrongArea['region_match_found'] === false, 'a different requested area is not marked as matched');
+$assert($wrongArea['relevance_level'] !== 'strong', 'strong relevance requires a requested region match');
+$allAreas = bh_discovery_assess_page_evidence('baby sensory', ['all'], $evidence);
+$assert($allAreas['relevance_level'] === 'strong', 'all-area searches do not require a named-region match');
+$weak = bh_discovery_assess_page_evidence('forest school', ['Southampton'], ['page_title'=>'Yoga studio','description'=>'Yoga classes','text_excerpt'=>'Join our yoga sessions','schema_types'=>[]]);
+$assert($weak['relevance_level'] === 'weak', 'unrelated page content receives weak relevance signals');
 
 echo "Discovery helper tests passed ({$tests} assertions).\n";
