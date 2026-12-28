@@ -18,7 +18,13 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
         'httponly' => true,
         'samesite' => 'Lax',
     ]);
-    session_start();
+    if (!session_start()) {
+        http_response_code(503);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+        echo json_encode(['ok'=>false,'error'=>'admin_session_unavailable']);
+        exit;
+    }
 }
 
 header('Content-Type: application/json; charset=utf-8');
