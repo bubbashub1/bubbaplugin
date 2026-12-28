@@ -7,6 +7,8 @@ function bh_listing_worker_settings(PDO $db): array {
 }
 
 function bh_listing_daily_due(DateTimeImmutable $now, string $lastDay, string $preferred, bool $manual): bool {
+    // Fail closed on malformed persisted schedule settings, even for manual runs.
+    if (!preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D', $preferred)) return false;
     return $manual || ($lastDay !== $now->format('Y-m-d') && $now->format('H:i') >= $preferred);
 }
 
