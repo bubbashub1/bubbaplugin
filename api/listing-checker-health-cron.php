@@ -18,7 +18,6 @@ if($get('health_enabled','0')!=='1'){echo "Health checks disabled
 ";exit;}
 if($get('health_paused','0')==='1'){echo "Health checks paused
 ";exit;}
-$manualRun=$get('health_run_now','0')==='1';
 $tz=new DateTimeZone($get('timezone','Europe/London'));$now=new DateTimeImmutable('now',$tz);
 $days=json_decode($get('active_days','[1,2,3,4,5,6,7]'),true)?:[1,2,3,4,5,6,7];
 if(!in_array((int)$now->format('N'),array_map('intval',$days),true)){echo "Not an active day
@@ -33,7 +32,6 @@ $runId=0;
 try{
  if(!bh_listing_claim_day($db,'health',$now)){echo "Not due or worker disabled/paused\n";return;}
  $settings=bh_listing_worker_settings($db);$get=static fn($k,$d='')=>(string)($settings[$k]??$d);
- $manualRun=$get('health_run_now','0')==='1';
  $cols=$db->query("SHOW COLUMNS FROM bh_activities")->fetchAll(PDO::FETCH_COLUMN);if(!$cols||!in_array('id',$cols,true))throw new RuntimeException('bh_activities table unavailable');
  $tableNames=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);$tableSet=array_fill_keys($tableNames,true);
  $columnsFor=static function(string $table) use($db,$tableSet): array {return isset($tableSet[$table])?$db->query('SHOW COLUMNS FROM `'.$table.'`')->fetchAll(PDO::FETCH_COLUMN):[];};
@@ -49,7 +47,6 @@ try{
  // INSERT IGNORE discovers newly-created listings; existing queue rows are retained for recurring checks.
  $db->exec("INSERT IGNORE INTO bh_listing_check_queue(check_type,target_id,target_term_id,status,next_check_at) SELECT 'health',id,0,'pending',NOW() FROM bh_activities");
  $q=$db->prepare("INSERT INTO bh_listing_check_runs(check_type,status,started_at) VALUES('health','running',NOW())");$q->execute();$runId=(int)$db->lastInsertId();
- if($manualRun){$clear=$db->prepare("INSERT INTO bh_listing_checker_settings(setting_key,setting_value) VALUES(?, '0') ON DUPLICATE KEY UPDATE setting_value='0'");$clear->execute(['health_run_now']);}
  $limit=max(1,min(100,(int)$get('batch_size','30')));$runtime=max(30,min(600,(int)$get('max_runtime_seconds','240')));$deadline=microtime(true)+$runtime;
  $titleExpr=in_array('title',$cols,true)?"COALESCE(a.title,'')":"''";
  [$cursorTitle,$cursorId]=bh_listing_cursor($settings,'health');
