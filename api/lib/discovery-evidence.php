@@ -57,6 +57,7 @@ function bh_discovery_extract_page_evidence(string $html): array
         $schemaNames = [];
         $schemaDescriptions = [];
         $schemaLocations = [];
+        $schemaActivities = [];
         foreach ($xpath->query("//script[translate(@type,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')='application/ld+json']") ?: [] as $script) {
             $raw = trim((string)$script->textContent);
             if ($raw === '' || strlen($raw) > 100000) continue;
@@ -66,10 +67,11 @@ function bh_discovery_extract_page_evidence(string $html): array
             while ($nodes) {
                 $item = array_pop($nodes);
                 if (!is_array($item)) continue;
-                if (isset($item['@graph']) && is_array($item['@graph'])) $nodes = array_merge($nodes, $item['@graph']);
+                if (array_is_list($item)) { $nodes = array_merge($nodes, $item); continue; }
+                $eventType = false;
                 if (isset($item['@type'])) {
                     foreach ((array)$item['@type'] as $type) {
-                        if (is_string($type)) { $type = preg_replace('#^.*/#', '', trim($type)) ?? trim($type); if (preg_match('/^[A-Za-z][A-Za-z0-9]{0,60}$/', $type)) $schemaTypes[$type] = true; }
+                        if (is_string($type)) { $type = preg_replace('#^.*/#', '', trim($type)) ?? trim($type); if (preg_match('/^[A-Za-z][A-Za-z0-9]{0,60}$/', $type)) { $schemaTypes[$type] = true; if(str_ends_with($type,'Event')||in_array($type,['Course','CourseInstance'],true))$eventType=true; } }
                     }
                 }
                 if (isset($item['name']) && is_string($item['name'])) {
@@ -90,6 +92,14 @@ function bh_discovery_extract_page_evidence(string $html): array
                         }
                     }
                 }
+                // Keep the event's own name and location together. Never
+                // attach an unrelated organiser address to an activity.
+                if($eventType&&is_string($item['name']??null)){
+                    $location=is_array($item['location']??null)&&!array_is_list($item['location'])?$item['location']:[];
+                    $address=$location['address']??$item['address']??[];
+                    $entry=['name'=>trim($item['name']),'venue_name'=>is_string($location['name']??null)?trim($location['name']):'','town'=>is_array($address)&&is_string($address['addressLocality']??null)?trim($address['addressLocality']):'','postcode'=>is_array($address)&&is_string($address['postalCode']??null)?trim($address['postalCode']):(is_string($address)?trim($address):'')];
+                    if($entry['name']!=='')$schemaActivities[json_encode($entry,JSON_INVALID_UTF8_SUBSTITUTE)]=$entry;
+                }
                 foreach (['@graph','itemListElement','subEvent','event','offers'] as $key) {
                     if (isset($item[$key]) && is_array($item[$key])) $nodes = array_merge($nodes, array_is_list($item[$key]) ? $item[$key] : [$item[$key]]);
                 }
@@ -108,6 +118,7 @@ function bh_discovery_extract_page_evidence(string $html): array
             'schema_names' => $schemaNames,
             'schema_descriptions' => $schemaDescriptions,
             'schema_locations' => $schemaLocations,
+            'schema_activities' => array_slice(array_values($schemaActivities),0,5),
         ];
     } catch (Throwable $e) {
         return [];

@@ -15,7 +15,7 @@ session_start();
 function bh_lcr_reply(int $status,array $data): never { http_response_code($status); echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE); exit; }
 if(empty($_SESSION['bh_admin_authenticated'])) bh_lcr_reply(401,['ok'=>false,'error'=>'Admin login required.']);
 try {
- require_once __DIR__.'/db.php'; require_once __DIR__.'/lib/listing-research-approval.php'; require_once __DIR__.'/lib/listing-research-targets.php'; $db=bh_mysql();
+ require_once __DIR__.'/db.php'; require_once __DIR__.'/lib/listing-research-approval.php'; require_once __DIR__.'/lib/listing-research-targets.php'; require_once __DIR__.'/lib/listing-discovery-identity.php'; $db=bh_mysql();
  foreach(['bh_listing_check_findings','bh_activities'] as $table){$q=$db->query('SHOW TABLES LIKE '.$db->quote($table));if(!$q->fetchColumn())bh_lcr_reply(503,['ok'=>false,'error'=>'Listing Checker database migration is required.']);}
  $_SESSION['bh_listing_review_csrf']??=bin2hex(random_bytes(32));
  $method=$_SERVER['REQUEST_METHOD']??'GET';
@@ -101,11 +101,29 @@ try {
   $insert->execute([$activityId,json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE),$source]);
   bh_lcr_reply(200,['ok'=>true,'message'=>'Source saved to the Listing Review Queue. It has not changed the listing.','finding_id'=>(int)$db->lastInsertId()]);
  }
+ if(in_array($action,['archive_discovery','restore_discovery'],true)){
+  $id=(int)($input['id']??0);$identity=$input['identity']??null;$restore=$action==='restore_discovery';
+  if($id<1||(!$restore&&$identity!==null&&!is_array($identity)))bh_lcr_reply(422,['ok'=>false,'error'=>'Invalid discovery archive decision.']);
+  if(!bh_discovery_identity_lock($db))bh_lcr_reply(409,['ok'=>false,'error'=>'Discovery is saving a result. Please try again.']);
+  $failure=null;$code=422;
+  try{
+   $db->beginTransaction();bh_listing_require_transactional($db,['bh_listing_check_findings']);
+   bh_discovery_review_archive($db,$id,$restore,$restore?null:$identity);
+   $db->commit();
+  }catch(InvalidArgumentException $e){if($db->inTransaction())$db->rollBack();$failure=$e->getMessage();}
+   catch(DomainException $e){if($db->inTransaction())$db->rollBack();$failure=$e->getMessage();$code=409;}
+   catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+   finally{bh_discovery_identity_unlock($db);}
+  if($failure!==null)bh_lcr_reply($code,['ok'=>false,'error'=>$failure]);
+  bh_lcr_reply(200,['ok'=>true,'message'=>$restore?'Discovery manually restored to Needs review.':'Discovery archived. Matching URLs and specific activity/location identities will be excluded from future discovery.']);
+ }
  if(in_array($action,['save_discovery_draft','approve_discovery_draft'],true)){
   $id=(int)($input['id']??0);$draft=$input['draft']??null;
   if($id<1||!is_array($draft))bh_lcr_reply(422,['ok'=>false,'error'=>'Draft details are required.']);
-  $db->beginTransaction();
+  if(!bh_discovery_identity_lock($db))bh_lcr_reply(409,['ok'=>false,'error'=>'Discovery is saving a result. Please try again.']);
+  $response=null;$responseCode=200;
   try{
+   $db->beginTransaction();
    $q=$db->prepare("SELECT candidate_json,review_status,activity_id FROM bh_listing_check_findings WHERE id=? AND check_type='discovery' AND finding_type='discovery_candidate' FOR UPDATE");$q->execute([$id]);$finding=$q->fetch(PDO::FETCH_ASSOC);
    if(!$finding||!in_array($finding['review_status'],['new','follow_up'],true)||$finding['activity_id'])throw new DomainException('This discovery draft is no longer awaiting review.');
    $candidate=json_decode((string)$finding['candidate_json'],true,512,JSON_THROW_ON_ERROR);
@@ -121,10 +139,12 @@ try {
    $q=$db->prepare('UPDATE bh_listing_check_findings SET candidate_json=?,activity_id=?,review_status=?,reviewed_at=NOW() WHERE id=?');
    $q->execute([json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR),$activityId,$status,$id]);
    $db->commit();
-   bh_lcr_reply(200,['ok'=>true,'message'=>$activityId?'Directory draft created (not published).'.(!empty($created['retained_draft_fields'])?' Unsupported fields retained in the review record: '.implode(', ',$created['retained_draft_fields']).'.':''):'Discovery draft edits saved.']);
-  }catch(InvalidArgumentException $e){$db->rollBack();bh_lcr_reply(422,['ok'=>false,'error'=>$e->getMessage()]);}
-   catch(DomainException $e){$db->rollBack();bh_lcr_reply(409,['ok'=>false,'error'=>$e->getMessage()]);}
-   catch(Throwable $e){$db->rollBack();throw $e;}
+   $response=['ok'=>true,'message'=>$activityId?'Directory draft created (not published).'.(!empty($created['retained_draft_fields'])?' Unsupported fields retained in the review record: '.implode(', ',$created['retained_draft_fields']).'.':''):'Discovery draft edits saved.'];
+  }catch(InvalidArgumentException $e){if($db->inTransaction())$db->rollBack();$responseCode=422;$response=['ok'=>false,'error'=>$e->getMessage()];}
+   catch(DomainException $e){if($db->inTransaction())$db->rollBack();$responseCode=409;$response=['ok'=>false,'error'=>$e->getMessage()];}
+   catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+   finally{bh_discovery_identity_unlock($db);}
+  bh_lcr_reply($responseCode,$response);
  }
  if($action==='apply_timetable'){
   $id=(int)($input['id']??0);$sessionInput=$input['session']??null;
@@ -194,13 +214,13 @@ try {
  if($action!=='update_status')bh_lcr_reply(422,['ok'=>false,'error'=>'Unknown review action.']);
  $id=(int)($input['id']??0);$status=(string)($input['review_status']??'');
  if($id<1||!in_array($status,['new','correct','incorrect','follow_up','approved','rejected','resolved'],true))bh_lcr_reply(422,['ok'=>false,'error'=>'Invalid review update.']);
+ $check=$db->prepare("SELECT finding_type FROM bh_listing_check_findings WHERE id=?");$check->execute([$id]);
+ $type=$check->fetchColumn();
+ if($type==='discovery_candidate')bh_lcr_reply(422,['ok'=>false,'error'=>'Use the discovery draft, Archive or Restore controls.']);
  if($status==='approved'){
-  $check=$db->prepare("SELECT finding_type FROM bh_listing_check_findings WHERE id=?");$check->execute([$id]);
-  $type=$check->fetchColumn();
   if($type==='auto_research_suggestions')bh_lcr_reply(422,['ok'=>false,'error'=>'Use Apply selected fields to approve research changes.']);
-  if($type==='discovery_candidate')bh_lcr_reply(422,['ok'=>false,'error'=>'Use Create directory draft to approve discovery.']);
  }
- $stmt=$db->prepare("UPDATE bh_listing_check_findings SET review_status=?,reviewed_at=NOW() WHERE id=? AND NOT (finding_type='discovery_candidate' AND activity_id IS NOT NULL)");$stmt->execute([$status,$id]);
+ $stmt=$db->prepare("UPDATE bh_listing_check_findings SET review_status=?,reviewed_at=NOW() WHERE id=? AND finding_type<>'discovery_candidate'");$stmt->execute([$status,$id]);
  if(!$stmt->rowCount()){$check=$db->prepare('SELECT finding_type,activity_id FROM bh_listing_check_findings WHERE id=?');$check->execute([$id]);$existing=$check->fetch(PDO::FETCH_ASSOC);if(!$existing)bh_lcr_reply(404,['ok'=>false,'error'=>'Finding not found.']);if($existing['finding_type']==='discovery_candidate'&&$existing['activity_id'])bh_lcr_reply(409,['ok'=>false,'error'=>'This discovery already created a directory draft. Manage the listing in Activity Manager.']);}
  bh_lcr_reply(200,['ok'=>true,'message'=>'Review status saved.']);
 } catch(Throwable $e){error_log('Listing review queue: '.$e->getMessage());bh_lcr_reply(500,['ok'=>false,'error'=>'Unable to load or update the review queue.']);}

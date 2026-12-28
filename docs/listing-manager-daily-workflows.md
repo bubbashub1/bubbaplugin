@@ -15,9 +15,9 @@ worker, add server cron jobs or change database connection configuration.
   by rejecting it, reopen a rejected candidate, or create an unpublished
   directory draft using an existing organiser or explicitly creating a private new
   organiser and optionally a directly owned venue. Candidate evidence and
-  unsupported data stay attached to the finding. Exact canonical archived
-  URLs do not return as new records; different URLs for the same identity
-  may still require duplicate review.
+  unsupported data stay attached to the finding. Archived source URLs and specific activity/location identities do not
+  return as new records. Weak or ambiguous matches are flagged for review,
+  never automatically discarded.
 - Ongoing activity monitor (listing-checker-monitor-cron.php): independently
   checks existing listings for explicit dated event signals and possible
   closure language. It never changes listing status. Unverified/no evidence
@@ -114,3 +114,32 @@ current destination against the displayed selection, validates the stored
 suggestion, writes only selected empty columns, and records its table, column
 and record ID in the existing finding audit. If anything has changed, the
 entire approval is rejected for refresh and review.
+
+
+### Discovery archive and duplicate identity
+
+Archive and Restore are explicit admin actions on the original finding
+(review_status = rejected or new), retaining its reviewed activity name,
+venue, town and postcode in candidate_json. An archived record is never
+automatically restored. No archive table, replacement directory or migration
+is introduced. Corrected title/location details shown when you archive are
+retained even without saving a directory draft. A manually restored finding
+remains the original record, not another candidate.
+
+Discovery indexes all historic discovery findings and existing directory
+activities (including drafts), with directly owned or junction-linked venue
+details where present. Tracking-parameter, scheme and conventional www URL
+variants match the same finding. Across different URLs, automatic exclusion
+requires an exact distinctive activity title plus a full UK postcode or
+exact venue and town; an activity-specific structured event/location can also
+corroborate the identity. Generic organiser names, shared directory URLs,
+broad regions, different explicit locations and uncertain matches do not
+establish the same activity. Close matches are displayed as archive or existing
+directory warnings for manual review. Missing identity evidence remains a
+limitation: no crawler can reliably recognise every renamed or relocated group.
+
+A short database advisory lock coordinates candidate inserts with archive,
+restore and discovery draft review; the worker checks archive decisions made
+during its run before inserting a result. Its run summary reports
+archived_suppressed separately from existing-directory and overall duplicate
+counts. No network requests are made by the offline identity/approval tests.

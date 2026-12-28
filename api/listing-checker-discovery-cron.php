@@ -11,6 +11,7 @@ require_once __DIR__.'/lib/listing-checker-cycle.php';
 require_once __DIR__.'/lib/safe-fetch.php';
 require_once __DIR__.'/lib/discovery.php';
 require_once __DIR__.'/lib/discovery-evidence.php';
+require_once __DIR__.'/lib/listing-discovery-identity.php';
 $db=bh_mysql();
 $required=['bh_listing_checker_settings','bh_listing_discovery_terms','bh_listing_check_runs','bh_listing_check_findings'];
 foreach($required as $table){$q=$db->query('SHOW TABLES LIKE '.$db->quote($table));if(!$q->fetchColumn()){fwrite(STDERR,"Migration required: apply database/listing-checker-schema.sql\n");exit(2);}}
@@ -37,30 +38,20 @@ try{
  if(!$terms){$summary=json_encode(['processed'=>0,'candidates'=>0,'errors'=>0,'message'=>'No enabled discovery terms']);$u=$db->prepare("UPDATE bh_listing_check_runs SET status='completed',finished_at=NOW(),summary_json=? WHERE id=?");$u->execute([$summary,$runId]);echo $summary."\n";exit;}
  if(!function_exists('curl_version'))throw new RuntimeException('PHP cURL extension is required for discovery searches.');
  if(!function_exists('simplexml_load_string'))throw new RuntimeException('PHP SimpleXML extension is required for discovery searches.');
- $processed=0;$candidates=0;$errors=0;$duplicates=0;$possibleDuplicateCandidates=0;$alreadyListed=0;$searchRequestsMade=0;$verificationRequestsMade=0;$verificationFetched=0;$verificationParsed=0;$verificationStrong=0;$verificationPossible=0;$verificationWeak=0;$verificationSkipped=0;$queriesCompleted=0;$seenThisRun=[];
+ $processed=0;$candidates=0;$errors=0;$duplicates=0;$archiveSuppressed=0;$possibleDuplicateCandidates=0;$alreadyListed=0;$searchRequestsMade=0;$verificationRequestsMade=0;$verificationFetched=0;$verificationParsed=0;$verificationStrong=0;$verificationPossible=0;$verificationWeak=0;$verificationSkipped=0;$queriesCompleted=0;$seenThisRun=[];
  $insert=$db->prepare("INSERT INTO bh_listing_check_findings(check_type,activity_id,term_id,candidate_json,finding_type,confidence,source_url,checked_at,review_status) VALUES('discovery',NULL,?,?,?,?,?,NOW(),'new')");
- $existingWebsites=[];
- // The original schema stores website on organisers, not always on activities.
- // Never suppress all groups merely because they share an organiser website.
- $activityColumns=$db->query('SHOW COLUMNS FROM bh_activities')->fetchAll(PDO::FETCH_COLUMN);
- if(in_array('website',$activityColumns,true)){
-  foreach($db->query("SELECT website FROM bh_activities WHERE website IS NOT NULL AND TRIM(website)<>''")->fetchAll(PDO::FETCH_COLUMN) as $existingWebsite){$existingCanonical=bh_discovery_canonicalize_url((string)$existingWebsite);if($existingCanonical!==null)$existingWebsites[$existingCanonical]=true;}
- }
- // Include every archived candidate, even older records with noncanonical stored URLs.
- $archivedUrls=[];
- $archive=$db->query("SELECT source_url,candidate_json FROM bh_listing_check_findings WHERE check_type='discovery' AND finding_type='discovery_candidate' AND review_status='rejected'");
- while($record=$archive->fetch(PDO::FETCH_ASSOC)){
-  $candidate=json_decode((string)$record['candidate_json'],true)?:[];
-  foreach([$record['source_url'],$candidate['website']??null,$candidate['canonical_website']??null] as $url){
-   if(is_string($url)&&($canonical=bh_discovery_canonicalize_url($url))!==null)$archivedUrls[$canonical]=true;
-  }
- }
- $seen=$db->prepare("SELECT id FROM bh_listing_check_findings WHERE check_type='discovery' AND source_url=? LIMIT 1");
+ // Build exact identity indexes across the existing directory and every
+ // historic finding, not only the last 500. No new archive table is needed.
+ $indexSince=(string)$db->query('SELECT NOW()')->fetchColumn();
+ $directoryIndex=bh_discovery_directory_index($db,bh_listing_directory_schema($db));
+ $archiveIndex=bh_discovery_identity_index();$knownIndex=bh_discovery_identity_index();
+ bh_discovery_finding_indexes($db,null,$archiveIndex,$knownIndex);
+ // Bounded fuzzy comparisons are only warnings, never automatic exclusions.
  $knownCandidates=[];
- $knownQuery=$db->query("SELECT id,candidate_json,source_url FROM bh_listing_check_findings WHERE check_type='discovery' AND review_status IN ('new','follow_up','approved') AND candidate_json IS NOT NULL ORDER BY id DESC LIMIT 500");
+ $knownQuery=$db->query("SELECT id,candidate_json,source_url,review_status FROM bh_listing_check_findings WHERE check_type='discovery' AND finding_type='discovery_candidate' AND candidate_json IS NOT NULL ORDER BY id DESC LIMIT 500");
  foreach($knownQuery->fetchAll(PDO::FETCH_ASSOC) as $knownRow){
   $knownCandidate=json_decode((string)$knownRow['candidate_json'],true);
-  if(is_array($knownCandidate))$knownCandidates[]=['id'=>(int)$knownRow['id'],'source_url'=>(string)$knownRow['source_url'],'candidate'=>$knownCandidate];
+  if(is_array($knownCandidate))$knownCandidates[]=['id'=>(int)$knownRow['id'],'kind'=>$knownRow['review_status']==='rejected'?'archive':'finding','source_url'=>(string)$knownRow['source_url'],'candidate'=>$knownCandidate];
  }
  $touch=$db->prepare('UPDATE bh_listing_discovery_terms SET last_searched_at=NOW() WHERE id=?');
  foreach($terms as $term){
@@ -90,10 +81,10 @@ try{
      if($source===null)continue;
      $canonicalUrl=bh_discovery_canonicalize_url($source);
      if($canonicalUrl===null||strlen($canonicalUrl)>1000)continue;
-     if(isset($archivedUrls[$canonicalUrl])){$duplicates++;continue;}
-     if(isset($existingWebsites[$canonicalUrl])){$alreadyListed++;continue;}
-     if(isset($seenThisRun[$canonicalUrl])){$duplicates++;continue;}
-     $seen->execute([$canonicalUrl]);if($seen->fetchColumn()){$duplicates++;$seenThisRun[$canonicalUrl]=true;continue;}
+     $preliminary=['title'=>$title,'snippet'=>substr($snippet,0,1200),'website'=>$source,'canonical_website'=>$canonicalUrl];
+     if(bh_discovery_identity_match($archiveIndex,$preliminary,$source)){$archiveSuppressed++;$duplicates++;continue;}
+     if(bh_discovery_identity_match($directoryIndex,$preliminary,$source,true)){$alreadyListed++;continue;}
+     if(isset($seenThisRun[$canonicalUrl])||bh_discovery_identity_match($knownIndex,$preliminary,$source)){$duplicates++;continue;}
      $verification=['fetch_status'=>'not_checked','checked_at'=>date('c'),'relevance_level'=>'unassessed','relevance_score'=>0,'assessment_note'=>'No website assessment has been completed.'];
      if(!class_exists('DOMDocument')){
       $verification['fetch_status']='parser_unavailable';$verificationSkipped++;
@@ -125,6 +116,7 @@ try{
          'schema_types'=>$pageEvidence['schema_types']??[],
          'schema_names'=>$pageEvidence['schema_names']??[],
          'schema_locations'=>$pageEvidence['schema_locations']??[],
+         'schema_activities'=>$pageEvidence['schema_activities']??[],
         ],$assessment);
         $verificationParsed++;
         if(($assessment['relevance_level']??'')==='strong')$verificationStrong++;
@@ -134,24 +126,46 @@ try{
       }
      }
      $candidate=['title'=>$title,'snippet'=>substr($snippet,0,1200),'website'=>$source,'canonical_website'=>$canonicalUrl,'search_term'=>(string)$term['term'],'search_query'=>$query,'query_variant'=>$queryIndex+1,'term_group'=>(string)$term['term_group'],'region_scope'=>$scope,'provider'=>'Bing RSS','verification'=>$verification,'evidence_note'=>'Search result only. Website assessment checks public page text and structured data for relevance signals; it does not prove the organiser, current activity, dates or availability.'];
-     $possibleMatches=[];
-     foreach($knownCandidates as $known){
-      $match=bh_discovery_compare_candidates($candidate,$known['candidate']);
-      if($match===null)continue;
-      $possibleMatches[]=['finding_id'=>$known['id']>0?$known['id']:null,'same_run'=>$known['id']===0,'title'=>(string)($known['candidate']['title']??'Existing Discovery candidate'),'source_url'=>(string)$known['source_url'],'match_type'=>$match['match_type'],'reason'=>$match['reason'],'similarity'=>$match['similarity']];
-      if(count($possibleMatches)>=3)break;
-     }
-     if($possibleMatches){$candidate['possible_duplicates']=$possibleMatches;$possibleDuplicateCandidates++;}
-     $insert->execute([(int)$term['id'],json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE),'discovery_candidate',45,$canonicalUrl]);
-     $knownCandidates[]=['id'=>0,'source_url'=>$canonicalUrl,'candidate'=>$candidate];
-     $seenThisRun[$canonicalUrl]=true;$count++;$candidates++;
+     // The archive may have been updated while the web request was in flight.
+     // Share a short lock with the archive/restore endpoint, not the web fetch.
+     if(!bh_discovery_identity_lock($db))throw new RuntimeException('Discovery review is busy; try the remaining candidates on a later run.');
+     try{
+      bh_discovery_finding_indexes($db,$indexSince,$archiveIndex,$knownIndex);
+      if(bh_discovery_identity_match($archiveIndex,$candidate,$source)){$archiveSuppressed++;$duplicates++;continue;}
+      if(bh_discovery_identity_match($directoryIndex,$candidate,$source,true)){$alreadyListed++;continue;}
+      if(bh_discovery_identity_match($knownIndex,$candidate,$source)){$duplicates++;continue;}
+      $possibleMatches=[];$matchedKeys=[];
+      foreach([$archiveIndex,$directoryIndex,$knownIndex] as $index){
+       foreach(bh_discovery_identity_warnings($index,$candidate,$source) as $record){
+        $kind=$record['kind'];$key=($kind==='directory'?'directory':'finding').':'.$record['id'];
+        if(isset($matchedKeys[$key]))continue;$matchedKeys[$key]=true;
+        $possibleMatches[]=['finding_id'=>$kind==='directory'?null:$record['id'],'activity_id'=>$kind==='directory'?$record['id']:null,'kind'=>$kind,'title'=>$record['title'],'source_url'=>$record['source_url'],'reason'=>$record['reason']];
+        if(count($possibleMatches)>=3)break 2;
+       }
+      }
+      foreach($knownCandidates as $known){
+       if(count($possibleMatches)>=3)break;
+       $key='finding:'.$known['id'];if(isset($matchedKeys[$key]))continue;
+       $match=bh_discovery_compare_candidates($candidate,$known['candidate']);
+       if($match===null)continue;
+       $matchedKeys[$key]=true;
+       $possibleMatches[]=['finding_id'=>$known['id'],'kind'=>$known['kind'],'title'=>(string)($known['candidate']['title']??'Existing Discovery candidate'),'source_url'=>(string)$known['source_url'],'match_type'=>$match['match_type'],'reason'=>$match['reason'],'similarity'=>$match['similarity']];
+      }
+      if($possibleMatches){$candidate['possible_duplicates']=$possibleMatches;$possibleDuplicateCandidates++;}
+      $insert->execute([(int)$term['id'],json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR),'discovery_candidate',45,$canonicalUrl]);
+      $findingId=(int)$db->lastInsertId();
+      bh_discovery_identity_add($knownIndex,$candidate,['kind'=>'finding','id'=>$findingId,'title'=>$title,'source_url'=>$canonicalUrl]);
+      $knownCandidates[]=['id'=>$findingId,'kind'=>'finding','source_url'=>$canonicalUrl,'candidate'=>$candidate];
+      $seenThisRun[$canonicalUrl]=true;$count++;$candidates++;
+     }finally{bh_discovery_identity_unlock($db);}
+
     }
    }catch(Throwable $e){$errors++;error_log('Listing discovery term '.(int)$term['id'].' query '.($queryIndex+1).': '.$e->getMessage());}
   }
   if($termAttempted){$touch->execute([(int)$term['id']]);$processed++;}
  }
  $remaining=(int)$db->query('SELECT COUNT(*) FROM bh_listing_discovery_terms WHERE enabled=1')->fetchColumn();
- $summary=json_encode(['processed_terms'=>$processed,'queries_completed'=>$queriesCompleted,'search_requests_made'=>$searchRequestsMade,'verification_requests_made'=>$verificationRequestsMade,'requests_made'=>$searchRequestsMade+$verificationRequestsMade,'pages_fetched'=>$verificationFetched,'pages_with_evidence'=>$verificationParsed,'strong_relevance_signals'=>$verificationStrong,'possible_relevance_signals'=>$verificationPossible,'weak_relevance_signals'=>$verificationWeak,'verification_skipped'=>$verificationSkipped,'verification_per_query_limit'=>2,'candidates_added'=>$candidates,'already_seen'=>$duplicates,'possible_duplicate_candidates'=>$possibleDuplicateCandidates,'already_listed'=>$alreadyListed,'errors'=>$errors,'enabled_terms'=>$remaining,'request_limit'=>$requestLimit]);
+ $summary=json_encode(['processed_terms'=>$processed,'queries_completed'=>$queriesCompleted,'search_requests_made'=>$searchRequestsMade,'verification_requests_made'=>$verificationRequestsMade,'requests_made'=>$searchRequestsMade+$verificationRequestsMade,'pages_fetched'=>$verificationFetched,'pages_with_evidence'=>$verificationParsed,'strong_relevance_signals'=>$verificationStrong,'possible_relevance_signals'=>$verificationPossible,'weak_relevance_signals'=>$verificationWeak,'verification_skipped'=>$verificationSkipped,'verification_per_query_limit'=>2,'candidates_added'=>$candidates,'already_seen'=>$duplicates,'archived_suppressed'=>$archiveSuppressed,'possible_duplicate_candidates'=>$possibleDuplicateCandidates,'already_listed'=>$alreadyListed,'errors'=>$errors,'enabled_terms'=>$remaining,'request_limit'=>$requestLimit]);
  $finish=$db->prepare("UPDATE bh_listing_check_runs SET status='completed',finished_at=NOW(),processed_count=?,error_count=?,summary_json=? WHERE id=?");$finish->execute([$processed,$errors,$summary,$runId]);echo $summary."\n";
 }catch(Throwable $e){if($runId){$s=$db->prepare("UPDATE bh_listing_check_runs SET status='failed',finished_at=NOW(),summary_json=? WHERE id=?");$s->execute([json_encode(['error'=>$e->getMessage()]),$runId]);}error_log('Listing discovery worker: '.$e->getMessage());fwrite(STDERR,"Discovery worker failed; see PHP error log\n");exit(1);}
 finally{$db->query("SELECT RELEASE_LOCK('bh_listing_checker_discovery')");}

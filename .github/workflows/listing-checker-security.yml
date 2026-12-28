@@ -58,6 +58,7 @@ jobs:
             api/lib/research-evidence.php \
             api/lib/research-ai.php \
             api/lib/discovery.php \
+            api/lib/listing-discovery-identity.php \
             api/lib/discovery-evidence.php \
             tests/listing-discovery-test.php \
             tests/listing-safe-fetch-test.php \
@@ -92,7 +93,7 @@ jobs:
           LISTING_CHECKER_TEST_MYSQL: "1"
           MYSQL_PWD: root
         run: php tests/listing-directory-schema-test.php
-      - name: Test private directory draft and confirmed timetable writes on disposable MySQL
+      - name: Test private draft, timetable, related fields and discovery archive on disposable MySQL
         env:
           LISTING_CHECKER_TEST_MYSQL: "1"
           MYSQL_PWD: root

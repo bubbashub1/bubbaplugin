@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../api/lib/listing-research-targets.php';
+require_once __DIR__.'/../api/lib/listing-discovery-identity.php';
 function check(bool $ok,string $message): void {if(!$ok)throw new RuntimeException($message);}
 function rejects(callable $f,string $message):void {try{$f();}catch(InvalidArgumentException|DomainException $e){return;}throw new RuntimeException($message);}
 $baseSession=['venue_id'=>'1','day_of_week'=>'2','start_time'=>'10:00','end_time'=>'11:15','weekly_confirmed'=>true];
@@ -21,7 +22,7 @@ if(getenv('LISTING_CHECKER_TEST_MYSQL')==='1'){
     $db->exec("CREATE TABLE bh_activity_venues (activity_id BIGINT UNSIGNED NOT NULL,venue_id BIGINT UNSIGNED NOT NULL,is_primary TINYINT NOT NULL DEFAULT 0,PRIMARY KEY(activity_id,venue_id)) ENGINE=InnoDB");
     $db->exec("CREATE TABLE bh_sessions (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,venue_id BIGINT UNSIGNED NOT NULL,day_of_week TINYINT NOT NULL,start_time TIME NOT NULL,end_time TIME NULL,duration_minutes SMALLINT NULL,frequency VARCHAR(80) NULL DEFAULT 'weekly',term_time_only TINYINT NOT NULL DEFAULT 0,start_date DATE NULL,end_date DATE NULL) ENGINE=InnoDB");
     $db->exec("CREATE TABLE bh_activity_schedules (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,activity_id BIGINT UNSIGNED NOT NULL,venue_id BIGINT UNSIGNED NOT NULL,day_of_week TINYINT NOT NULL,start_time TIME NOT NULL,end_time TIME NULL,term_time_only TINYINT NOT NULL DEFAULT 0,active TINYINT NOT NULL DEFAULT 1,start_date DATE NULL,end_date DATE NULL) ENGINE=InnoDB");
-    $db->exec("CREATE TABLE bh_listing_check_findings (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY) ENGINE=InnoDB");
+    $db->exec("CREATE TABLE bh_listing_check_findings (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,check_type VARCHAR(30),finding_type VARCHAR(80),activity_id BIGINT UNSIGNED NULL,source_url VARCHAR(1000),candidate_json MEDIUMTEXT,review_status VARCHAR(30),reviewed_at DATETIME NULL) ENGINE=InnoDB");
     $db->exec("INSERT INTO bh_organisers (organisation_name,slug,status,website) VALUES ('Existing organiser','existing','published','https://example.org/original')");
     $db->exec("INSERT INTO bh_activities (organiser_id,title,slug,status) VALUES (1,'Existing class','existing-class','published'),(1,'Other class','other-class','published')");
     $db->exec("INSERT INTO bh_venues (activity_id,venue_name,town) VALUES (1,'First hall','Exeter'),(2,'Other hall','Exeter')");
@@ -100,6 +101,11 @@ if(getenv('LISTING_CHECKER_TEST_MYSQL')==='1'){
     $select=bh_listing_research_venue_projection(bh_listing_directory_schema($db));
     $row=$db->query('SELECT '.implode(',',$select).' FROM bh_activities a WHERE a.id='.(int)$aid)->fetch(PDO::FETCH_ASSOC);
     check($row['venue_town']==='Exeter'&&$row['venue_postcode']==='EX1 1AA','Worker reads existing venue location via direct layout');
+
+    $db->exec("UPDATE bh_activities SET title='Willow Acorns Baby Sensory' WHERE id=".(int)$aid);
+    $directory=bh_discovery_directory_index($db,bh_listing_directory_schema($db));
+    $fresh=['title'=>'Willow Acorns Baby Sensory','website'=>'https://different.example/listing','snippet'=>'Classes at EX1 1AA'];
+    check((bh_discovery_identity_match($directory,$fresh,null,true)['id']??null)===$aid,'Discovery matches actual direct-venue directory record across URLs');
     // Change ONLY the disposable fixture to exercise junction-only installations.
     $db->exec('ALTER TABLE bh_venues DROP COLUMN activity_id');
     $db->exec('INSERT INTO bh_activity_venues (activity_id,venue_id,is_primary) VALUES (2,2,1)');
@@ -114,5 +120,39 @@ if(getenv('LISTING_CHECKER_TEST_MYSQL')==='1'){
     $row=$db->query('SELECT '.implode(',',$select).' FROM bh_activities a WHERE a.id=2')->fetch(PDO::FETCH_ASSOC);
     check($row['venue_postcode']==='EX1 1AA','Worker reads location through existing junction');
 
+    $db->exec("UPDATE bh_activities SET title='Golden Badgers Toddler Music' WHERE id=2");
+    $directory=bh_discovery_directory_index($db,bh_listing_directory_schema($db));
+    $fresh2=['title'=>'Golden Badgers Toddler Music','website'=>'https://another-directory.example/class','snippet'=>'EX1 1AA'];
+    check((bh_discovery_identity_match($directory,$fresh2,null,true)['id']??null)===2,'Discovery matches actual junction-only directory record');
+
+    // Older archive entries must be indexed even with 500+ newer rows.
+    $insert=$db->prepare("INSERT INTO bh_listing_check_findings (check_type,finding_type,activity_id,source_url,candidate_json,review_status) VALUES ('discovery','discovery_candidate',NULL,?,?,?)");
+    $insert->execute(['https://original.example/listing',json_encode(['title'=>'Older result']),'new']);
+    $archiveId=(int)$db->lastInsertId();
+    $decision=static function(int $id,bool $restore,?array $identity=null)use($db):void{
+        check(bh_discovery_identity_lock($db),'Obtain short discovery identity lock');
+        try{$db->beginTransaction();bh_listing_require_transactional($db,['bh_listing_check_findings']);bh_discovery_review_archive($db,$id,$restore,$identity);$db->commit();}
+        catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+        finally{bh_discovery_identity_unlock($db);}
+    };
+    $since=(string)$db->query('SELECT NOW()')->fetchColumn();
+    $decision($archiveId,false,['title'=>'Woodland Foxes Toddler Club','venue_postcode'=>'EX3 3CC','venue_name'=>'Fox Hall','venue_town'=>'Exeter']);
+    for($i=0;$i<501;$i++)$insert->execute(['https://other.example/'.$i,json_encode(['title'=>'Other result '.$i]),'new']);
+    $archive=bh_discovery_identity_index();$known=bh_discovery_identity_index();
+    bh_discovery_finding_indexes($db,null,$archive,$known);
+    $rediscovered=['title'=>'Woodland Foxes Toddler Club','website'=>'https://changed.example/group','snippet'=>'Meet at EX3 3CC'];
+    check((bh_discovery_identity_match($archive,$rediscovered)['id']??null)===$archiveId,'Historic archive is not limited to the newest 500 findings');
+    $updated=bh_discovery_identity_index();$updatedKnown=bh_discovery_identity_index();
+    bh_discovery_finding_indexes($db,$since,$updated,$updatedKnown);
+    check(bh_discovery_identity_match($updated,$rediscovered)!==null,'Worker refresh includes newly archived identity during its own run');
+    rejects(fn()=>$decision($archiveId,false,[]),'Cannot overwrite archived identity without manual restore');
+    $decision($archiveId,true);
+    $archive=bh_discovery_identity_index();$known=bh_discovery_identity_index();
+    bh_discovery_finding_indexes($db,null,$archive,$known);
+    check(bh_discovery_identity_match($archive,$rediscovered)===null,'Restored record is no longer in the archive');
+    check((bh_discovery_identity_match($known,$rediscovered)['id']??null)===$archiveId,'Restored record remains in review without spawning duplicates');
+    check($db->query('SELECT review_status FROM bh_listing_check_findings WHERE id='.$archiveId)->fetchColumn()==='new','Manual restore reopens original finding');
+    check((int)$db->query('SELECT COUNT(*) FROM bh_listing_check_findings')->fetchColumn()===502,'Archive and restore retain original rows, never delete or duplicate them');
+
 }
-echo "Directory draft, confirmed timetable and related record approval tests passed\n";
+echo "Directory draft, confirmed timetable, related record and discovery archive tests passed\n";

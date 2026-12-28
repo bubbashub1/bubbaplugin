@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../api/lib/discovery.php';
 require_once __DIR__ . '/../api/lib/discovery-evidence.php';
+require_once __DIR__ . '/../api/lib/listing-discovery-identity.php';
 
 $tests = 0;
 $assert = static function (bool $condition, string $message) use (&$tests): void {
@@ -109,5 +110,45 @@ $allAreas = bh_discovery_assess_page_evidence('baby sensory', ['all'], $evidence
 $assert($allAreas['relevance_level'] === 'strong', 'all-area searches do not require a named-region match');
 $weak = bh_discovery_assess_page_evidence('forest school', ['Southampton'], ['page_title'=>'Yoga studio','description'=>'Yoga classes','text_excerpt'=>'Join our yoga sessions','schema_types'=>[]]);
 $assert($weak['relevance_level'] === 'weak', 'unrelated page content receives weak relevance signals');
+
+
+// Archive and directory matching must never use a search region or an
+// organiser's generic identity as proof of a particular group.
+$archive=bh_discovery_identity_index();
+$archived=['title'=>'Old directory result','website'=>'https://directory.example/groups/old?utm_source=test','archive_identity'=>['title'=>'Willow Acorns Baby Sensory','venue_postcode'=>'EX1 1AA','venue_town'=>'Exeter','venue_name'=>'Oak Hall']];
+bh_discovery_identity_add($archive,$archived,['kind'=>'archive','id'=>8,'title'=>'Willow Acorns Baby Sensory','source_url'=>$archived['website']]);
+$alternate=['title'=>'WILLOW ACORNS – Baby Sensory','website'=>'https://another.example/booking','snippet'=>'Classes at Oak Hall, Exeter EX1 1AA'];
+$assert((bh_discovery_identity_match($archive,$alternate)['id']??null)===8,'Archived identity matches a different URL with exact specific name and full postcode');
+$assert(bh_discovery_identity_match($archive,['title'=>'Unknown result','website'=>'http://www.directory.example/groups/old/?fbclid=x'])!==null,'Scheme, www and tracking variants of an archived URL are equivalent');
+$assert(bh_discovery_identity_match($archive,['title'=>'Unknown result','website'=>'https://directory.example/groups/old?class=2'])===null,'Distinct meaningful query parameter is not suppressed');
+$assert(bh_discovery_identity_match($archive,array_replace($alternate,['title'=>'Willow Acorns Toddler Sensory']))===null,'Different activity for the same organiser and postcode survives');
+$assert(bh_discovery_identity_match($archive,array_replace($alternate,['snippet'=>'Classes in Exeter EX2 2BB']))===null,'Different full postcode survives');
+$assert(bh_discovery_identity_match($archive,array_replace($alternate,['snippet'=>'Classes in Exeter','region_scope'=>'Exeter']))===null,'Town/search region without specific location cannot auto-suppress');
+$assert(bh_discovery_identity_match($archive,array_replace($alternate,['snippet'=>'Classes at EX1 1AA or EX2 2BB']))===null,'Conflicting postcodes cannot auto-suppress');
+$assert(count(bh_discovery_identity_warnings($archive,array_replace($alternate,['snippet'=>'Classes in Exeter'])))===1,'Name-only archive match remains a review warning');
+$assert(bh_discovery_identity_match($archive,array_replace($alternate,['snippet'=>'','verification'=>['schema_names'=>['Willow Acorns'],'schema_locations'=>['EX1 1AA']]]))===null,'Generic organisation structured address is not activity proof');
+$bare=bh_discovery_identity_index();
+bh_discovery_identity_add($bare,['title'=>'Baby sensory classes','snippet'=>'EX1 1AA','website'=>'https://first.example/'],['kind'=>'archive','id'=>9,'title'=>'Baby sensory classes','source_url'=>'https://first.example/']);
+$assert(bh_discovery_identity_match($bare,['title'=>'Baby sensory classes','snippet'=>'EX1 1AA','website'=>'https://second.example/'])===null,'Generic class names never exclude unrelated groups');
+
+$eventHtml='<html><head><title>Willow Acorns Baby Sensory | Book a class</title><script type="application/ld+json">[{"@type":"Organization","name":"Willow Acorns","address":{"postalCode":"EX2 2BB"}},{"@type":"EducationEvent","name":"Willow Acorns Baby Sensory","location":{"@type":"Place","name":"Oak Hall","address":{"addressLocality":"Exeter","postalCode":"EX1 1AA"}}}]</script></head><body>Class details</body></html>';
+$eventEvidence=bh_discovery_extract_page_evidence($eventHtml);
+$assert(count($eventEvidence['schema_activities']??[])===1&&$eventEvidence['schema_activities'][0]['postcode']==='EX1 1AA','Event-specific structured location is extracted separately from organiser');
+$typed=['title'=>'Willow Acorns Baby Sensory | Book a class','website'=>'https://organiser.example/new','verification'=>$eventEvidence];
+$assert(bh_discovery_identity_match($archive,$typed)!==null,'Specific structured activity and location match a different page title');
+$typed['verification']['schema_activities'][]=['name'=>'Different Event','postcode'=>'EX2 2BB'];
+$assert(bh_discovery_identity_match($archive,$typed)===null,'Multi-event page does not silently exclude one activity');
+$venueOnly=['title'=>'Willow Acorns Baby Sensory','website'=>'https://new.example/','verification'=>['schema_activities'=>[['name'=>'Willow Acorns Baby Sensory','venue_name'=>'Oak Hall','town'=>'Exeter','postcode'=>'']]]];
+$assert(bh_discovery_identity_match($archive,$venueOnly)!==null,'Exact venue and town match without a postcode');
+$venueOnly['verification']['schema_activities'][0]['postcode']='EX2 2BB';
+$assert(bh_discovery_identity_match($archive,$venueOnly)===null,'Matching venue/town does not override a different explicit postcode');
+
+$directory=bh_discovery_identity_index();
+bh_discovery_identity_add($directory,['title'=>'Willow Acorns Baby Sensory','postcode'=>'EX1 1AA','website'=>'https://shared.example/classes'],['kind'=>'directory','id'=>12,'title'=>'Willow Acorns Baby Sensory','source_url'=>'https://shared.example/classes']);
+$assert((bh_discovery_identity_match($directory,$alternate,null,true)['id']??null)===12,'Existing directory identity is found across URLs');
+$newGroup=['title'=>'Willow Acorns Toddler Sensory','website'=>'https://shared.example/classes','postcode'=>'EX1 1AA'];
+$assert(bh_discovery_identity_match($directory,$newGroup,null,true)===null&&count(bh_discovery_identity_warnings($directory,$newGroup))===1,'A shared directory URL does not suppress a different activity');
+$assert(bh_discovery_archive_identity_input(['title'=>'Willow Acorns','venue_postcode'=>'EX1 1AA'])['venue_postcode']==='EX1 1AA','Explicit archive identity is validated');
+try{bh_discovery_archive_identity_input(['venue_postcode'=>'EXETER']);$assert(false,'Invalid archive postcode rejected');}catch(InvalidArgumentException $e){$assert(true,'Invalid archive postcode rejected');}
 
 echo "Discovery helper tests passed ({$tests} assertions).\n";
