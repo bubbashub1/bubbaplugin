@@ -19,7 +19,6 @@ $settings=[];foreach($db->query('SELECT setting_key,setting_value FROM bh_listin
 $get=static fn($k,$d='')=>(string)($settings[$k]??$d);
 if($get('discovery_enabled','0')!=='1'){echo "New listing discovery disabled\n";exit;}
 if($get('discovery_paused','0')==='1'){echo "Discovery checks paused\\n";exit;}
-$manualRun=$get('discovery_run_now','0')==='1';
 $tz=new DateTimeZone($get('timezone','Europe/London'));$now=new DateTimeImmutable('now',$tz);$clock=$now->format('H:i');
 $days=json_decode($get('active_days','[1,2,3,4,5,6,7]'),true)?:[1,2,3,4,5,6,7];
 if(!in_array((int)$now->format('N'),array_map('intval',$days),true)){echo "Not an active day\n";exit;}
@@ -30,9 +29,7 @@ $runId=0;
 try{
  if(!bh_listing_claim_day($db,'discovery',$now)){echo "Not due or worker disabled/paused\n";return;}
  $settings=bh_listing_worker_settings($db);$get=static fn($k,$d='')=>(string)($settings[$k]??$d);
- $manualRun=$get('discovery_run_now','0')==='1';
  $run=$db->prepare("INSERT INTO bh_listing_check_runs(check_type,status,started_at) VALUES('discovery','running',NOW())");$run->execute();$runId=(int)$db->lastInsertId();
- if($manualRun){$clear=$db->prepare("INSERT INTO bh_listing_checker_settings(setting_key,setting_value) VALUES(?, '0') ON DUPLICATE KEY UPDATE setting_value='0'");$clear->execute(['discovery_run_now']);}
  $batch=max(1,min(100,(int)$get('batch_size','30')));$requestBudgets=bh_discovery_request_budgets((int)$get('request_limit','30'));$requestLimit=$requestBudgets['total'];$searchRequestLimit=$requestBudgets['search'];$verificationRequestLimit=$requestBudgets['verification'];$runtime=max(30,min(600,(int)$get('max_runtime_seconds','240')));$deadline=microtime(true)+$runtime;
  $terms=$db->query("SELECT id,term,term_group,regions_json FROM bh_listing_discovery_terms WHERE enabled=1 ORDER BY COALESCE(last_searched_at,'1970-01-01 00:00:00') ASC,id ASC LIMIT ".$batch)->fetchAll(PDO::FETCH_ASSOC);
  if(!$terms){$summary=json_encode(['processed'=>0,'candidates'=>0,'errors'=>0,'message'=>'No enabled discovery terms']);$u=$db->prepare("UPDATE bh_listing_check_runs SET status='completed',finished_at=NOW(),summary_json=? WHERE id=?");$u->execute([$summary,$runId]);echo $summary."\n";exit;}
