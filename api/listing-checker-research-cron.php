@@ -35,7 +35,8 @@ try{
  $cols=$db->query('SHOW COLUMNS FROM bh_activities')->fetchAll(PDO::FETCH_COLUMN);
  $orgCols=[];$hasOrg=in_array('organiser_id',$cols,true);
  if($hasOrg){$q=$db->query("SHOW TABLES LIKE 'bh_organisers'");if($q->fetchColumn())$orgCols=$db->query('SHOW COLUMNS FROM bh_organisers')->fetchAll(PDO::FETCH_COLUMN);}
- $select=['a.id'];$fields=['title','description','short_description','category','age_range','website','booking_url','contact_email','contact_phone','facebook_url','instagram_url','town','region','postcode','price_from','is_free'];
+ require_once __DIR__.'/lib/listing-research-targets.php';
+ $select=array_merge(['a.id'],bh_listing_research_venue_projection(bh_listing_directory_schema($db)));$fields=['title','description','short_description','category','age_range','website','booking_url','contact_email','contact_phone','facebook_url','instagram_url','town','region','postcode','price_from','is_free'];
  foreach($fields as $f)if(in_array($f,$cols,true))$select[]='a.`'.$f.'`';
  if($hasOrg&&in_array('id',$orgCols,true))foreach(['organisation_name','website','email','phone'] as $f)if(in_array($f,$orgCols,true))$select[]='o.`'.$f.'` AS organiser_'.$f;
  $join=$hasOrg&&in_array('id',$orgCols,true)?' LEFT JOIN bh_organisers o ON o.id=a.organiser_id':'';
@@ -49,7 +50,7 @@ try{
  // Keep research runs distinct from genuine new-listing discovery in admin history.
  $run=$db->prepare("INSERT INTO bh_listing_check_runs(check_type,status,started_at) VALUES('research','running',NOW())");$run->execute();$runId=(int)$db->lastInsertId();
  if($manual){$clear=$db->prepare("INSERT INTO bh_listing_checker_settings(setting_key,setting_value) VALUES('research_run_now','0') ON DUPLICATE KEY UPDATE setting_value='0'");$clear->execute();}
- $keys=['description'=>['description','short_description'],'website'=>['website','organiser_website'],'booking_url'=>['booking_url'],'contact_email'=>['contact_email','organiser_email'],'contact_phone'=>['contact_phone','organiser_phone'],'age_range'=>['age_range'],'category'=>['category'],'town'=>['town'],'postcode'=>['postcode'],'facebook_url'=>['facebook_url'],'instagram_url'=>['instagram_url']];
+ $keys=['description'=>['description','short_description'],'website'=>['website','organiser_website'],'booking_url'=>['booking_url'],'contact_email'=>['contact_email','organiser_email'],'contact_phone'=>['contact_phone','organiser_phone'],'age_range'=>['age_range'],'category'=>['category'],'town'=>['town','venue_town'],'postcode'=>['postcode','venue_postcode'],'facebook_url'=>['facebook_url'],'instagram_url'=>['instagram_url']];
  $insert=$db->prepare("INSERT INTO bh_listing_check_findings(check_type,activity_id,term_id,candidate_json,finding_type,confidence,source_url,checked_at,review_status) VALUES('research',?,NULL,?,?,NULL,?,NOW(),?)");
  $find=$db->prepare("SELECT finding_type,review_status,candidate_json FROM bh_listing_check_findings WHERE check_type='research' AND activity_id=? AND ((finding_type='auto_research_suggestions' AND review_status IN('new','follow_up')) OR (finding_type='auto_research_no_suggestions' AND checked_at>=DATE_SUB(NOW(),INTERVAL 7 DAY)))");
  // Health checks the actual session/venue layout; only research price/timetable when it flags a gap.
@@ -78,6 +79,7 @@ try{
    if(in_array('missing_timetable',$gaps,true))$want[]='timetable';
    $find->execute([$aid]);$want=array_values(array_diff($want,bh_listing_research_blocked_fields($find->fetchAll(PDO::FETCH_ASSOC))));
    if(!$want)continue;
+   foreach(['town','region','postcode'] as $field)if(trim((string)($row[$field]??''))==='')$row[$field]=$row['venue_'.$field]??'';
    $item=['row'=>$row,'fields'=>$want];
    $queries=bh_research_build_queries($row);if(!$queries)continue;
    if(in_array('price_from',$want,true)||in_array('timetable',$want,true))$queries[0].=' price cost timetable sessions';

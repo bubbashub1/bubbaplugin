@@ -97,3 +97,20 @@ the write path stops if the relevant current tables are not InnoDB. The new
 write paths have disposable MySQL fixtures in PR CI, not a new production
 database or migration. Actual staging schema and scheduler verification remain
 release gates.
+
+
+### Research approval for related records
+
+The research worker reads organiser contact information and existing venue location
+through the same directory relationships as the public Activity API. Approving
+a suggestion shows its exact destination (activity, organiser or venue). A
+missing activity-level website, email or phone can be filled on an existing
+organiser only when it is exclusively linked to that listing. Town and postcode
+can be filled on a sole existing venue if no other activity references it
+through direct ownership, the venue junction or modern schedules. Shared,
+ambiguous, already populated and unsupported fields stay manual-review only.
+No related record is created by this action. The server locks and rechecks the
+current destination against the displayed selection, validates the stored
+suggestion, writes only selected empty columns, and records its table, column
+and record ID in the existing finding audit. If anything has changed, the
+entire approval is rejected for refresh and review.

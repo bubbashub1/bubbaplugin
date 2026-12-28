@@ -45,6 +45,7 @@ jobs:
             api/admin-listing-schema-diagnostic.php \
             api/lib/listing-directory-schema.php \
             api/lib/listing-directory-write.php \
+            api/lib/listing-research-targets.php \
             tests/listing-directory-write-test.php \
             tests/listing-directory-schema-test.php \
             api/admin-listing-health.php \

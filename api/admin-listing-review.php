@@ -15,7 +15,7 @@ session_start();
 function bh_lcr_reply(int $status,array $data): never { http_response_code($status); echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE); exit; }
 if(empty($_SESSION['bh_admin_authenticated'])) bh_lcr_reply(401,['ok'=>false,'error'=>'Admin login required.']);
 try {
- require_once __DIR__.'/db.php'; require_once __DIR__.'/lib/listing-research-approval.php'; require_once __DIR__.'/lib/listing-directory-write.php'; $db=bh_mysql();
+ require_once __DIR__.'/db.php'; require_once __DIR__.'/lib/listing-research-approval.php'; require_once __DIR__.'/lib/listing-research-targets.php'; $db=bh_mysql();
  foreach(['bh_listing_check_findings','bh_activities'] as $table){$q=$db->query('SHOW TABLES LIKE '.$db->quote($table));if(!$q->fetchColumn())bh_lcr_reply(503,['ok'=>false,'error'=>'Listing Checker database migration is required.']);}
  $_SESSION['bh_listing_review_csrf']??=bin2hex(random_bytes(32));
  $method=$_SERVER['REQUEST_METHOD']??'GET';
@@ -47,10 +47,19 @@ try {
   $region=$regionParts?'COALESCE('.implode(',',$regionParts).')':'NULL';
   $sql="SELECT f.id,f.check_type,f.activity_id,f.term_id,f.candidate_json,f.finding_type,f.confidence,f.source_url,f.checked_at,f.review_status,".$title." AS activity_title,".$town." AS activity_town,".$region." AS activity_region FROM bh_listing_check_findings f LEFT JOIN bh_activities a ON a.id=f.activity_id".$where." ORDER BY f.checked_at DESC,f.id DESC LIMIT ".$limit." OFFSET ".$offset;
   $stmt=$db->prepare($sql);$stmt->execute($status==='all'?[]:[$status]);$rows=$stmt->fetchAll(PDO::FETCH_ASSOC);
-  $directorySchema=null;$venueOptions=[];
+  $directorySchema=null;$venueOptions=[];$activityRows=[];
   foreach($rows as &$row){
    $row['candidate']=json_decode((string)$row['candidate_json'],true)?:[];
-   $row['applicable_fields']=array_values(array_intersect(array_keys(bh_listing_approval_fields()),$cols));
+   $row['applicable_fields']=[];$row['applicable_targets']=[];$row['blocked_fields']=[];
+   if($row['finding_type']==='auto_research_suggestions'&&in_array($row['review_status'],['new','follow_up'],true)&&(int)$row['activity_id']>0){
+    $directorySchema??=bh_listing_directory_schema($db);$aid=(int)$row['activity_id'];
+    if(!array_key_exists($aid,$activityRows))$activityRows[$aid]=bh_listing_research_row($db,'bh_activities',$aid);
+    if($activityRows[$aid]){
+     $preview=bh_listing_research_targets($db,$directorySchema,$activityRows[$aid],(array)($row['candidate']['suggested_fields']??[]));
+     $row['applicable_fields']=array_keys($preview['targets']);$row['blocked_fields']=$preview['blocked'];
+     foreach($preview['targets'] as $field=>$target)$row['applicable_targets'][$field]=array_intersect_key($target,array_flip(['table','column','record_id','label']));
+    }
+   }
    if($row['finding_type']==='auto_research_suggestions'&&in_array($row['review_status'],['new','follow_up'],true)&&isset($row['candidate']['suggested_fields']['timetable'])&&(int)$row['activity_id']>0){
     $directorySchema??=bh_listing_directory_schema($db);
     $aid=(int)$row['activity_id'];$relations=bh_listing_directory_relationships($directorySchema);
@@ -146,7 +155,9 @@ try {
  }
  if($action==='apply_suggestions'){
   $id=(int)($input['id']??0);$selected=$input['fields']??null;
-  if($id<1||!is_array($selected)||!array_is_list($selected))bh_lcr_reply(422,['ok'=>false,'error'=>'Select suggestions to apply.']);
+  if($id<1||!is_array($selected)||!array_is_list($selected)||!is_array($input['expected_targets']??null))bh_lcr_reply(422,['ok'=>false,'error'=>'Select suggestions to apply. Refresh to see the current destinations.']);
+  // InnoDB next-key locks protect exclusive relationship checks against new references.
+  $db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
   $db->beginTransaction();
   try{
    $q=$db->prepare("SELECT activity_id,candidate_json,review_status FROM bh_listing_check_findings WHERE id=? AND check_type='research' AND finding_type='auto_research_suggestions' FOR UPDATE");$q->execute([$id]);$finding=$q->fetch(PDO::FETCH_ASSOC);
@@ -155,9 +166,9 @@ try {
    $q=$db->prepare('SELECT * FROM bh_activities WHERE id=? FOR UPDATE');$q->execute([(int)$finding['activity_id']]);$activity=$q->fetch(PDO::FETCH_ASSOC);
    if(!$activity)throw new DomainException('Listing no longer exists.');
    bh_listing_require_transactional($db,['bh_listing_check_findings','bh_activities']);
-   $updates=bh_listing_approval_plan($activity,(array)($candidate['suggested_fields']??[]),$selected);
+   $schema=bh_listing_directory_schema($db);
+   $updates=bh_listing_research_target_plan($db,$schema,$activity,(array)($candidate['suggested_fields']??[]),$selected,(array)($input['expected_targets']??[]));
    if(isset($updates['price_from'])){
-    $schema=bh_listing_directory_schema($db);
     $projections=bh_listing_schedule_projection(bh_listing_schema_columns($schema,'bh_activity_schedules'),bh_listing_schema_columns($schema,'bh_sessions'),bh_listing_schema_columns($schema,'bh_venues'));
     $priceSelect=array_values(array_filter($projections,static fn($sql)=>str_ends_with($sql,' AS priced_session_count')));
     if($priceSelect){
@@ -166,12 +177,9 @@ try {
      if((int)$q->fetchColumn()>0)throw new DomainException('A current session already has a price. Review the existing timetable pricing before applying this suggestion.');
     }
    }
-   $assignments=[];foreach(array_keys($updates) as $field)$assignments[]='`'.$field.'`=?';
-   // Identifiers come exclusively from the allowlist; values come from the locked stored finding.
-   $apply=$db->prepare('UPDATE bh_activities SET '.implode(',',$assignments).' WHERE id=?');
-   $apply->execute([...array_values($updates),(int)$finding['activity_id']]);
-   foreach($updates as $field=>$value){
-    $candidate['applied_fields'][$field]=['old_value'=>$activity[$field]??null,'value'=>$value,'suggestion'=>$candidate['suggested_fields'][$field],'applied_at'=>gmdate('c')];
+   bh_listing_apply_research_targets($db,$updates);
+   foreach($updates as $field=>$target){
+    $candidate['applied_fields'][$field]=['old_value'=>$target['old_value'],'value'=>$target['value'],'target_table'=>$target['table'],'target_column'=>$target['column'],'target_id'=>$target['record_id'],'target_label'=>$target['label'],'suggestion'=>$candidate['suggested_fields'][$field],'applied_at'=>gmdate('c')];
     unset($candidate['suggested_fields'][$field]);
    }
    $status=empty($candidate['suggested_fields'])?'approved':'follow_up';
