@@ -185,7 +185,7 @@ if (empty($_SESSION['bh_admin_authenticated'])) {
 $now = time();
 $lastActivity = (int)($_SESSION['bh_admin_last_activity'] ?? 0);
 $createdAt = (int)($_SESSION['bh_admin_created_at'] ?? 0);
-if ($lastActivity < 1 || $createdAt < 1 || ($now - $lastActivity) > 1800 || ($now - $createdAt) > 28800) {
+if ($lastActivity < 1 || $createdAt < 1 || $lastActivity > $now || $createdAt > $lastActivity || ($now - $lastActivity) > 1800 || ($now - $createdAt) > 28800) {
     unset($_SESSION['bh_admin_authenticated'], $_SESSION['bh_admin_username'],
         $_SESSION['bh_admin_last_activity'], $_SESSION['bh_admin_created_at'],
         $_SESSION['bh_admin_csrf'], $_SESSION['bh_live_baseline_csrf']);
