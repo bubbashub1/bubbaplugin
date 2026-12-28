@@ -15,7 +15,7 @@ session_start();
 function bh_lcr_reply(int $status,array $data): never { http_response_code($status); echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE); exit; }
 if(empty($_SESSION['bh_admin_authenticated'])) bh_lcr_reply(401,['ok'=>false,'error'=>'Admin login required.']);
 try {
- require_once __DIR__.'/db.php'; require_once __DIR__.'/lib/listing-research-approval.php'; $db=bh_mysql();
+ require_once __DIR__.'/db.php'; require_once __DIR__.'/lib/listing-research-approval.php'; require_once __DIR__.'/lib/listing-directory-write.php'; $db=bh_mysql();
  foreach(['bh_listing_check_findings','bh_activities'] as $table){$q=$db->query('SHOW TABLES LIKE '.$db->quote($table));if(!$q->fetchColumn())bh_lcr_reply(503,['ok'=>false,'error'=>'Listing Checker database migration is required.']);}
  $_SESSION['bh_listing_review_csrf']??=bin2hex(random_bytes(32));
  $method=$_SERVER['REQUEST_METHOD']??'GET';
@@ -47,7 +47,20 @@ try {
   $region=$regionParts?'COALESCE('.implode(',',$regionParts).')':'NULL';
   $sql="SELECT f.id,f.check_type,f.activity_id,f.term_id,f.candidate_json,f.finding_type,f.confidence,f.source_url,f.checked_at,f.review_status,".$title." AS activity_title,".$town." AS activity_town,".$region." AS activity_region FROM bh_listing_check_findings f LEFT JOIN bh_activities a ON a.id=f.activity_id".$where." ORDER BY f.checked_at DESC,f.id DESC LIMIT ".$limit." OFFSET ".$offset;
   $stmt=$db->prepare($sql);$stmt->execute($status==='all'?[]:[$status]);$rows=$stmt->fetchAll(PDO::FETCH_ASSOC);
-  foreach($rows as &$row){$row['candidate']=json_decode((string)$row['candidate_json'],true)?:[];$row['applicable_fields']=array_values(array_intersect(array_keys(bh_listing_approval_fields()),$cols));unset($row['candidate_json']);}unset($row);
+  $directorySchema=null;$venueOptions=[];
+  foreach($rows as &$row){
+   $row['candidate']=json_decode((string)$row['candidate_json'],true)?:[];
+   $row['applicable_fields']=array_values(array_intersect(array_keys(bh_listing_approval_fields()),$cols));
+   if($row['finding_type']==='auto_research_suggestions'&&in_array($row['review_status'],['new','follow_up'],true)&&isset($row['candidate']['suggested_fields']['timetable'])&&(int)$row['activity_id']>0){
+    $directorySchema??=bh_listing_directory_schema($db);
+    $aid=(int)$row['activity_id'];$relations=bh_listing_directory_relationships($directorySchema);
+    if($relations['activity_schedules']||$relations['legacy_sessions']){
+     $venueOptions[$aid]??=bh_listing_review_venues($db,$aid,$directorySchema);
+     $row['timetable_venues']=$venueOptions[$aid];
+    }
+   }
+   unset($row['candidate_json']);
+  }unset($row);
   $counts=[];foreach($db->query('SELECT review_status,COUNT(*) AS total FROM bh_listing_check_findings GROUP BY review_status')->fetchAll(PDO::FETCH_ASSOC) as $r)$counts[$r['review_status']]=(int)$r['total'];
   $organisers=[];
   if(in_array('bh_organisers',$tables,true)){
@@ -87,33 +100,46 @@ try {
    $q=$db->prepare("SELECT candidate_json,review_status,activity_id FROM bh_listing_check_findings WHERE id=? AND check_type='discovery' AND finding_type='discovery_candidate' FOR UPDATE");$q->execute([$id]);$finding=$q->fetch(PDO::FETCH_ASSOC);
    if(!$finding||!in_array($finding['review_status'],['new','follow_up'],true)||$finding['activity_id'])throw new DomainException('This discovery draft is no longer awaiting review.');
    $candidate=json_decode((string)$finding['candidate_json'],true,512,JSON_THROW_ON_ERROR);
-   $title=trim((string)($draft['title']??''));$description=trim((string)($draft['description']??''));$website=trim((string)($draft['website']??''));$booking=trim((string)($draft['booking_url']??''));$price=trim((string)($draft['price_from']??''));$organiser=(int)($draft['organiser_id']??0);
-   if($title===''||strlen($title)>190||strlen($description)>6000)throw new InvalidArgumentException('Enter a title (up to 190 characters) and description (up to 6000 characters).');
-   if($website!=='')$website=bh_listing_approval_value('website',$website);
-   if($booking!=='')$booking=bh_listing_approval_value('booking_url',$booking);
-   if($price!=='')$price=bh_listing_approval_value('price_from',$price);
-   $candidate['draft']=['title'=>$title,'description'=>$description,'website'=>$website,'booking_url'=>$booking,'price_from'=>$price,'organiser_id'=>$organiser];
-   $activityId=null;$status='follow_up';
+   bh_listing_require_transactional($db,['bh_listing_check_findings']);
+   $candidate['draft']=bh_listing_discovery_draft_input($draft);
+   $activityId=null;$status='follow_up';$created=null;
    if($action==='approve_discovery_draft'){
-    if($organiser<1)throw new InvalidArgumentException('Choose an existing organiser before creating the directory draft.');
-    $columns=$db->query('SHOW COLUMNS FROM bh_activities')->fetchAll(PDO::FETCH_COLUMN);
-    $required=['organiser_id','title','slug','status'];
-    if(array_diff($required,$columns))throw new DomainException('Current activity schema does not support safe draft creation.');
-    $q=$db->prepare('SELECT id FROM bh_organisers WHERE id=? FOR UPDATE');$q->execute([$organiser]);if(!$q->fetchColumn())throw new DomainException('Selected organiser no longer exists.');
-    $q=$db->prepare('SELECT id FROM bh_activities WHERE organiser_id=? AND LOWER(TRIM(title))=LOWER(TRIM(?)) LIMIT 1');$q->execute([$organiser,$title]);if($q->fetchColumn())throw new DomainException('An activity with this title already exists for the selected organiser.');
-    $values=['organiser_id'=>$organiser,'title'=>$title,'slug'=>'discovery-'.$id.'-'.substr(bin2hex(random_bytes(6)),0,12),'status'=>'draft'];
-    foreach(['description'=>$description,'website'=>$website,'booking_url'=>$booking,'price_from'=>$price] as $field=>$value){
-     if($value!==''&&in_array($field,$columns,true))$values[$field]=$value;
-    }
-    // The original website/source stays in the finding if the activity schema has no website field.
-    $create=$db->prepare('INSERT INTO bh_activities ('.implode(',',array_keys($values)).') VALUES ('.implode(',',array_fill(0,count($values),'?')).')');
-    $create->execute(array_values($values));$activityId=(int)$db->lastInsertId();
-    $candidate['created_activity_id']=$activityId;$status='approved';
+    $created=bh_listing_create_discovery_draft($db,$id,$candidate['draft']);
+    $activityId=$created['activity_id'];$status='approved';
+    $candidate['created_activity_id']=$activityId;
+    $candidate['directory_draft']=$created;
    }
    $q=$db->prepare('UPDATE bh_listing_check_findings SET candidate_json=?,activity_id=?,review_status=?,reviewed_at=NOW() WHERE id=?');
    $q->execute([json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR),$activityId,$status,$id]);
    $db->commit();
-   bh_lcr_reply(200,['ok'=>true,'message'=>$activityId?'Directory draft created (not published).':'Discovery draft edits saved.']);
+   bh_lcr_reply(200,['ok'=>true,'message'=>$activityId?'Directory draft created (not published).'.(!empty($created['retained_draft_fields'])?' Unsupported fields retained in the review record: '.implode(', ',$created['retained_draft_fields']).'.':''):'Discovery draft edits saved.']);
+  }catch(InvalidArgumentException $e){$db->rollBack();bh_lcr_reply(422,['ok'=>false,'error'=>$e->getMessage()]);}
+   catch(DomainException $e){$db->rollBack();bh_lcr_reply(409,['ok'=>false,'error'=>$e->getMessage()]);}
+   catch(Throwable $e){$db->rollBack();throw $e;}
+ }
+ if($action==='apply_timetable'){
+  $id=(int)($input['id']??0);$sessionInput=$input['session']??null;
+  if($id<1||!is_array($sessionInput))bh_lcr_reply(422,['ok'=>false,'error'=>'Confirmed session details are required.']);
+  $db->beginTransaction();
+  try{
+   $session=bh_listing_reviewed_session_input($sessionInput);
+   $q=$db->prepare("SELECT activity_id,candidate_json,review_status FROM bh_listing_check_findings WHERE id=? AND check_type='research' AND finding_type='auto_research_suggestions' FOR UPDATE");
+   $q->execute([$id]);$finding=$q->fetch(PDO::FETCH_ASSOC);
+   if(!$finding||!in_array($finding['review_status'],['new','follow_up'],true))throw new DomainException('This finding is no longer pending review.');
+   $candidate=json_decode((string)$finding['candidate_json'],true,512,JSON_THROW_ON_ERROR);
+   if(!is_array($candidate['suggested_fields']['timetable']??null))throw new DomainException('No pending timetable evidence is available.');
+   $aid=(int)$finding['activity_id'];
+   $q=$db->prepare('SELECT id FROM bh_activities WHERE id=? FOR UPDATE');$q->execute([$aid]);
+   if(!$q->fetchColumn())throw new DomainException('Listing no longer exists.');
+   $saved=bh_listing_append_reviewed_session($db,$aid,$session);
+   $days=[1=>'Monday',2=>'Tuesday',3=>'Wednesday',4=>'Thursday',5=>'Friday',6=>'Saturday',7=>'Sunday'];
+   $candidate['applied_fields']['timetable']=['old_value'=>null,'value'=>$days[$session['day_of_week']].' '.$session['start_time'].'–'.$session['end_time'].' (weekly, venue #'.$session['venue_id'].')','suggestion'=>$candidate['suggested_fields']['timetable'],'saved_session'=>$saved,'applied_at'=>gmdate('c')];
+   unset($candidate['suggested_fields']['timetable']);
+   $status=empty($candidate['suggested_fields'])?'approved':'follow_up';
+   $q=$db->prepare('UPDATE bh_listing_check_findings SET candidate_json=?,review_status=?,reviewed_at=NOW() WHERE id=?');
+   $q->execute([json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR),$status,$id]);
+   $db->commit();
+   bh_lcr_reply(200,['ok'=>true,'message'=>'Confirmed weekly session saved to the existing directory timetable. Other suggestions remain for review.']);
   }catch(InvalidArgumentException $e){$db->rollBack();bh_lcr_reply(422,['ok'=>false,'error'=>$e->getMessage()]);}
    catch(DomainException $e){$db->rollBack();bh_lcr_reply(409,['ok'=>false,'error'=>$e->getMessage()]);}
    catch(Throwable $e){$db->rollBack();throw $e;}
@@ -128,7 +154,18 @@ try {
    $candidate=json_decode((string)$finding['candidate_json'],true,512,JSON_THROW_ON_ERROR);
    $q=$db->prepare('SELECT * FROM bh_activities WHERE id=? FOR UPDATE');$q->execute([(int)$finding['activity_id']]);$activity=$q->fetch(PDO::FETCH_ASSOC);
    if(!$activity)throw new DomainException('Listing no longer exists.');
+   bh_listing_require_transactional($db,['bh_listing_check_findings','bh_activities']);
    $updates=bh_listing_approval_plan($activity,(array)($candidate['suggested_fields']??[]),$selected);
+   if(isset($updates['price_from'])){
+    $schema=bh_listing_directory_schema($db);
+    $projections=bh_listing_schedule_projection(bh_listing_schema_columns($schema,'bh_activity_schedules'),bh_listing_schema_columns($schema,'bh_sessions'),bh_listing_schema_columns($schema,'bh_venues'));
+    $priceSelect=array_values(array_filter($projections,static fn($sql)=>str_ends_with($sql,' AS priced_session_count')));
+    if($priceSelect){
+     $q=$db->prepare('SELECT '.implode(',',$priceSelect).' FROM bh_activities a WHERE a.id=?');
+     $q->execute([(int)$finding['activity_id']]);
+     if((int)$q->fetchColumn()>0)throw new DomainException('A current session already has a price. Review the existing timetable pricing before applying this suggestion.');
+    }
+   }
    $assignments=[];foreach(array_keys($updates) as $field)$assignments[]='`'.$field.'`=?';
    // Identifiers come exclusively from the allowlist; values come from the locked stored finding.
    $apply=$db->prepare('UPDATE bh_activities SET '.implode(',',$assignments).' WHERE id=?');

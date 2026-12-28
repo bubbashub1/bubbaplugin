@@ -44,6 +44,8 @@ jobs:
             api/admin-listing-checker-settings.php \
             api/admin-listing-schema-diagnostic.php \
             api/lib/listing-directory-schema.php \
+            api/lib/listing-directory-write.php \
+            tests/listing-directory-write-test.php \
             tests/listing-directory-schema-test.php \
             api/admin-listing-health.php \
             api/admin-listing-review.php \
@@ -89,6 +91,13 @@ jobs:
           LISTING_CHECKER_TEST_MYSQL: "1"
           MYSQL_PWD: root
         run: php tests/listing-directory-schema-test.php
+      - name: Test private directory draft and confirmed timetable writes on disposable MySQL
+        env:
+          LISTING_CHECKER_TEST_MYSQL: "1"
+          MYSQL_PWD: root
+        run: |
+          mysql -h 127.0.0.1 -P 3306 -u root -e "CREATE DATABASE listing_checker_write_test"
+          php tests/listing-directory-write-test.php
       - name: Test existing-installation research migration
         env:
           MYSQL_PWD: root

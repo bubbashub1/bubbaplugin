@@ -8,12 +8,13 @@ worker, add server cron jobs or change database connection configuration.
 - Existing listing health: checks a daily A–Z batch and records missing fields.
 - Missing information research: uses its own A–Z cursor, bounded public-
   HTTPS fetches and independent field-level review. Only admin-approved
-  supported scalar activity fields are applied. Schedule evidence remains
-  manual because actual venue/session layouts must be confirmed.
+  supported scalar activity fields are applied. Reviewed timetable evidence can
+  be saved separately only after the admin confirms the recurring session and venue.
 - New listing discovery: writes private candidate records to the existing
   findings table. An administrator can edit and save a candidate, archive it
   by rejecting it, reopen a rejected candidate, or create an unpublished
-  directory draft using an existing organiser. Candidate evidence and
+  directory draft using an existing organiser or explicitly creating a private new
+  organiser and optionally a directly owned venue. Candidate evidence and
   unsupported data stay attached to the finding. Exact canonical archived
   URLs do not return as new records; different URLs for the same identity
   may still require duplicate review.
@@ -70,3 +71,29 @@ If metadata is missing or incompatible, report the precise gap; do not infer
 that a replacement database or table is needed. Request authorised read-only
 verification of the intended staging database before any installation,
 migration, publishing, or scheduling.
+
+## Explicit directory approval
+
+Discovery review can save edits privately, or create an activity in draft
+status in the existing directory. Select an existing organiser or explicitly
+enter a new organiser name (created as a private draft, never a user account).
+An optional verified venue is created only where the existing schema supports
+direct activity ownership. Existing organiser rows are never overwritten.
+Unsupported scalar activity fields remain attached to the review record and
+are reported rather than dropped.
+
+A missing timetable suggestion is only evidence. The admin review form requires
+a listing-owned/shared linked venue when supported, a confirmed weekday, start
+and end time, and explicit confirmation of weekly recurrence. Only after
+approval does it append one session to the existing directory. For directly
+owned venues it follows Activity Manager's `bh_sessions` storage unless there
+are modern schedule rows for the selected activity and venue; in that case it
+uses `bh_activity_schedules`. Shared venue sessions are never assigned to
+another activity. If an active timetable has appeared since the finding, the
+request is refused. Existing session rows are never deleted or replaced.
+
+Each directory write and the associated finding decision must be transactional;
+the write path stops if the relevant current tables are not InnoDB. The new
+write paths have disposable MySQL fixtures in PR CI, not a new production
+database or migration. Actual staging schema and scheduler verification remain
+release gates.
