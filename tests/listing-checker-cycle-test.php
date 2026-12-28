@@ -22,4 +22,22 @@ check(bh_listing_research_blocked_fields($findings)===['description','contact_em
 check(bh_listing_price_known('0.00'),'Free is a known price');
 check(!bh_listing_price_known(null)&&!bh_listing_price_known(''),'Unknown prices are missing');
 check(bh_listing_cursor(['health_cursor'=>'{"title":"A Group","id":9}'],'health')===['A Group',9],'Cursor resumes at exact listing');
+// Run against a temporary table on the disposable CI database only.
+if (getenv('LISTING_CHECKER_TEST_MYSQL') === '1') {
+    $db = new PDO('mysql:host=127.0.0.1;port=3306;dbname=listing_checker_test', 'root', 'root', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+    $db->exec("CREATE TEMPORARY TABLE bh_listing_checker_settings (setting_key VARCHAR(100) PRIMARY KEY, setting_value VARCHAR(255) NOT NULL, CONSTRAINT reject_claim CHECK (setting_key <> 'health_last_scheduled_day' OR setting_value <> '2026-10-25')) ENGINE=InnoDB");
+    bh_listing_save_setting($db,'health_enabled','1');
+    bh_listing_save_setting($db,'health_run_now','1');
+    $failed=false;
+    try { bh_listing_claim_day($db,'health',$now); } catch (PDOException $e) { $failed=true; }
+    check($failed,'Injected claim write failure must propagate');
+    check(! $db->inTransaction(),'Failed claim must roll back');
+    check(bh_listing_worker_settings($db)['health_run_now']==='1','Failed claim must preserve manual request');
+    $next=$now->modify('+1 day');
+    check(bh_listing_claim_day($db,'health',$next),'Manual request must be retryable');
+    $saved=bh_listing_worker_settings($db);
+    check($saved['health_run_now']==='0' && $saved['health_last_scheduled_day']===$next->format('Y-m-d'),'Successful claim commits both settings');
+    check(!bh_listing_claim_day($db,'health',$next),'Second scheduled claim must be rejected');
+    $db->exec('DROP TEMPORARY TABLE bh_listing_checker_settings');
+}
 echo "Listing checker cycle tests passed\n";
