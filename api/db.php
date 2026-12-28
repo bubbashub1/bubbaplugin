@@ -94,6 +94,14 @@ function bh_mysql(): PDO {
         ? dirname($documentRoot) . '/database-config-' . $environmentName . '.php'
         : null;
 
+    // Staging must never silently fall back to shared production credentials.
+    // The hosting deployment uses staging_html as its document root.
+    $isStaging = $environmentName === 'staging_html'
+        || strtolower((string)($_SERVER['HTTP_HOST'] ?? '')) === 'staging.bubbahub.co.uk';
+    if ($isStaging && (!$environmentConfig || !is_file($environmentConfig))) {
+        throw new RuntimeException('Staging requires a private environment-specific database configuration.');
+    }
+
     // Prefer an environment-specific private DB file, then inspect the
     // shared deployment config and legacy locations. A deployment config
     // without DB keys must never prevent later candidates being checked.
@@ -105,6 +113,8 @@ function bh_mysql(): PDO {
         '/github-deploy-config.php',
         __DIR__ . '/config.php',
     ]);
+
+    if ($isStaging) $configCandidates = [$environmentConfig];
 
     $config = null;
     $dbConfig = [];
@@ -153,7 +163,7 @@ function bh_mysql(): PDO {
 
     // Last resort: read literal DB constants from this environment's WordPress
     // config. Never include wp-config.php, because it bootstraps WordPress.
-    if (!is_array($config) && $documentRoot !== '') {
+    if (!$isStaging && !is_array($config) && $documentRoot !== '') {
         $wpConfigCandidates = [
             $documentRoot . '/wp-config.php',
             dirname($documentRoot) . '/wp-config.php',
