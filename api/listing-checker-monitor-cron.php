@@ -19,7 +19,6 @@ $runId=0;
 try{
  if(!bh_listing_claim_day($db,'monitor',$now))return;
  $settings=bh_listing_worker_settings($db);
- if(($settings['monitor_run_now']??'0')==='1')bh_listing_save_setting($db,'monitor_run_now','0');
  // Reuse health run/finding categories to avoid a new table or enum migration.
  $run=$db->prepare("INSERT INTO bh_listing_check_runs(check_type,status,started_at,summary_json) VALUES('health','running',NOW(),?)");
  $run->execute([json_encode(['worker'=>'activity_monitor'])]);$runId=(int)$db->lastInsertId();
