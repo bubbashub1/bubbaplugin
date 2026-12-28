@@ -20,7 +20,7 @@ if (empty($_SESSION['bh_admin_authenticated'])) {
 $now = time();
 $last = (int)($_SESSION['bh_admin_last_activity'] ?? 0);
 $created = (int)($_SESSION['bh_admin_created_at'] ?? 0);
-if ($last < 1 || $created < 1 || ($now - $last) > 1800 || ($now - $created) > 28800) {
+if ($last < 1 || $created < 1 || $last > $now || $created > $last || ($now - $last) > 1800 || ($now - $created) > 28800) {
     // Clear only admin authentication; preserve any separate family session data.
     unset($_SESSION['bh_admin_authenticated'], $_SESSION['bh_admin_username'],
         $_SESSION['bh_admin_last_activity'], $_SESSION['bh_admin_created_at'],
