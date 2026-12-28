@@ -32,9 +32,13 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
 
 function respond(int $s, array $d): void {
+    if (session_status() === PHP_SESSION_ACTIVE && !session_write_close()) {
+        error_log('Admin session persistence failed');
+        $s = 503;
+        $d = ['ok'=>false, 'error'=>'admin_session_unavailable'];
+    }
     http_response_code($s);
     echo json_encode($d);
-    session_write_close();
     exit;
 }
 
@@ -85,11 +89,13 @@ if ($a === 'login') {
         respond(401, ['ok'=>false, 'error'=>'Invalid username or password.']);
     }
 
-    session_regenerate_id(true);
+    if (!session_regenerate_id(true)) {
+        respond(503, ['ok'=>false, 'error'=>'admin_session_unavailable']);
+    }
+    unset($_SESSION['bh_admin_csrf'], $_SESSION['bh_live_baseline_csrf']);
     $_SESSION['bh_admin_authenticated'] = true;
     $_SESSION['bh_admin_username'] = $eu;
     $_SESSION['bh_admin_last_activity'] = time();
-    session_write_close();
     respond(200, ['ok'=>true]);
 }
 
