@@ -14,7 +14,7 @@ function bh_listing_daily_due(DateTimeImmutable $now, string $lastDay, string $p
 
 function bh_listing_save_setting(PDO $db, string $key, string $value): void {
     $q = $db->prepare('INSERT INTO bh_listing_checker_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)');
-    $q->execute([$key, $value]);
+    if (!$q->execute([$key, $value])) throw new RuntimeException('Unable to save listing setting');
 }
 
 /** Call only while holding the worker lock. Manual requests still respect disabled/pause/window/day. */
@@ -34,15 +34,27 @@ function bh_listing_claim_day(PDO $db, string $worker, DateTimeImmutable $now): 
         ($start > $end && $clock > $end && $clock < $start)) return false;
     $manual = ($settings[$worker.'_run_now'] ?? '0') === '1';
     if (!bh_listing_daily_due($now, $settings[$worker.'_last_scheduled_day'] ?? '', $settings['preferred_start_time'] ?? '02:00', $manual)) return false;
-    // Consume the request before worker setup; later admin requests remain queued.
-    if ($manual) {
-        $q = $db->prepare("UPDATE bh_listing_checker_settings SET setting_value='0' WHERE setting_key=? AND setting_value='1'");
-        $q->execute([$worker.'_run_now']);
-        if ($q->rowCount() !== 1) return false;
+    // Consume the manual request and record the daily claim atomically.
+    // Workers call this before starting their own processing transactions.
+    if ($db->inTransaction()) throw new LogicException('Listing claim requires its own transaction');
+    if (!$db->beginTransaction()) throw new RuntimeException('Unable to begin listing claim');
+    try {
+        if ($manual) {
+            $q = $db->prepare("UPDATE bh_listing_checker_settings SET setting_value='0' WHERE setting_key=? AND setting_value='1'");
+            if (!$q->execute([$worker.'_run_now'])) throw new RuntimeException('Unable to consume listing request');
+            if ($q->rowCount() !== 1) {
+                $db->rollBack();
+                return false;
+            }
+        }
+        // Scheduled attempts are once per local calendar day, even if later work fails.
+        bh_listing_save_setting($db, $worker.'_last_scheduled_day', $now->format('Y-m-d'));
+        if (!$db->commit()) throw new RuntimeException('Unable to commit listing claim');
+        return true;
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        throw $e;
     }
-    // Claim even if later work fails: scheduled attempts are once per local calendar day.
-    bh_listing_save_setting($db, $worker.'_last_scheduled_day', $now->format('Y-m-d'));
-    return true;
 }
 
 function bh_listing_cursor(array $settings, string $worker): array {
