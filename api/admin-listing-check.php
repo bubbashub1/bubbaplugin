@@ -192,5 +192,5 @@ try{
   }
  }
  $rows=lc_results($db);lc_out(200,['ok'=>true,'results'=>$rows,'summary'=>lc_summary($rows)]);
-}catch(Throwable $e){lc_out(500,['ok'=>false,'error'=>$e->getMessage()]);}
+}catch(Throwable $e){error_log('Admin listing check: '.$e->getMessage());lc_out(500,['ok'=>false,'error'=>'Listing check could not be completed. Please try again.']);}
 ?>
