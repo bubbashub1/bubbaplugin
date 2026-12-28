@@ -153,7 +153,7 @@ if($_SERVER['REQUEST_METHOD']==='GET'){
     LEFT JOIN bh_organisers o ON o.id=a.organiser_id
     LEFT JOIN bh_venues v ON v.id=(SELECT v2.id FROM bh_venues v2 WHERE ($venueMatch) ORDER BY (TRIM(COALESCE(v2.venue_name,''))=''),v2.id LIMIT 1)
     ORDER BY a.id";
-  try{$activityRows=$db->query($sql);}catch(Throwable $e){http_response_code(500);header('Content-Type: application/json; charset=utf-8');echo json_encode(['ok'=>false,'error'=>'Could not export activities: '.$e->getMessage()]);exit;}
+  try{$activityRows=$db->query($sql);}catch(Throwable $e){error_log('Activity export failed: '.$e->getMessage());http_response_code(500);header('Content-Type: application/json; charset=utf-8');echo json_encode(['ok'=>false,'error'=>'Could not export activities. Please try again.']);exit;}
 
   $tagTable=table_name($db,['bh_activity_tags']);
   $imageTable=table_name($db,['bh_activity_images']);
@@ -399,7 +399,7 @@ foreach($rows as $idx=>$row){
     }
     }
     optional_activity_fields($db,$row,$id);if(!$existing || (array_key_exists('tags',$row)&&$tags!==''))import_tags($db,$id,$tags);if(!$existing || ($_POST['replace_gallery']??'')==='1')import_images($db,$id,$row);$db->commit();if($existing)$updated++;else$created++;
-  }catch(Throwable $e){if($db->inTransaction())$db->rollBack();$failed++;if(count($errors)<20)$errors[]='Row '.$line.': '.$e->getMessage();}
+  }catch(Throwable $e){if($db->inTransaction())$db->rollBack();$failed++;error_log('Activity import row '.$line.': '.$e->getMessage());if(count($errors)<20)$errors[]='Row '.$line.': Could not save activity.';}
 }
 header('Content-Type: application/json; charset=utf-8');
 echo json_encode(['ok'=>true,'rows'=>count($rows),'total_rows'=>$totalRows,'next_offset'=>$offset+count($rows),'has_more'=>($offset+count($rows)<$totalRows),'created'=>$created,'updated'=>$updated,'skipped'=>$skipped,'failed'=>$failed,'dry_run'=>(($_POST['dry_run']??'')==='1'),'errors'=>$errors],JSON_UNESCAPED_SLASHES);
