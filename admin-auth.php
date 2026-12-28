@@ -109,8 +109,8 @@ if ($a === 'heartbeat') {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') respond(405, ['ok'=>false, 'error'=>'POST required']);
     if (empty($_SESSION['bh_admin_authenticated'])) respond(401, ['ok'=>false, 'error'=>'Admin login required.']);
     $last = (int)($_SESSION['bh_admin_last_activity'] ?? 0);
-    if ($last < 1 || time() - $last > 1800) {
-        unset($_SESSION['bh_admin_authenticated'], $_SESSION['bh_admin_username'], $_SESSION['bh_admin_last_activity']);
+    if ($last < 1 || $last > time() || time() - $last > 1800) {
+        unset($_SESSION['bh_admin_authenticated'], $_SESSION['bh_admin_username'], $_SESSION['bh_admin_last_activity'], $_SESSION['bh_admin_csrf'], $_SESSION['bh_live_baseline_csrf']);
         respond(401, ['ok'=>false, 'error'=>'Admin session expired.']);
     }
     $_SESSION['bh_admin_last_activity'] = time();
@@ -118,6 +118,11 @@ if ($a === 'heartbeat') {
 }
 if (empty($_SESSION['bh_admin_authenticated'])) {
     respond(401, ['ok'=>false, 'error'=>'Admin login required.']);
+}
+$last = (int)($_SESSION['bh_admin_last_activity'] ?? 0);
+if ($last < 1 || $last > time() || time() - $last > 1800) {
+    unset($_SESSION['bh_admin_authenticated'], $_SESSION['bh_admin_username'], $_SESSION['bh_admin_last_activity'], $_SESSION['bh_admin_csrf'], $_SESSION['bh_live_baseline_csrf']);
+    respond(401, ['ok'=>false, 'error'=>'Admin session expired.']);
 }
 respond(200, ['ok'=>true]);
 ?>
