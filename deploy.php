@@ -52,13 +52,14 @@ if (empty($_SESSION['bh_admin_authenticated'])) {
 
 // Expire privileged deployment access after 30 minutes of inactivity.
 $lastActivity = (int)($_SESSION['bh_admin_last_activity'] ?? 0);
-if ($lastActivity < 1 || (time() - $lastActivity) > 1800) {
+$now = time();
+if ($lastActivity < 1 || $lastActivity > $now || ($now - $lastActivity) > 1800) {
     unset($_SESSION['bh_admin_authenticated'], $_SESSION['bh_admin_username'], $_SESSION['bh_admin_last_activity']);
     http_response_code(401);
     echo json_encode(['ok' => false, 'error' => 'Admin session expired. Please sign in again.']);
     exit;
 }
-$_SESSION['bh_admin_last_activity'] = time();
+$_SESSION['bh_admin_last_activity'] = $now;
 
 $configCandidates = array_filter([
     dirname($_SERVER['DOCUMENT_ROOT'] ?? '') . '/github-deploy-config.php',
@@ -115,15 +116,14 @@ curl_setopt_array($ch, [
 
 $response = curl_exec($ch);
 $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-$error = curl_error($ch);
 curl_close($ch);
 
 if ($response === false || $status < 200 || $status >= 300) {
+    error_log('Bubba Hub deployment dispatch failed (HTTP ' . $status . ')');
     http_response_code(502);
     echo json_encode([
         'ok' => false,
-        'error' => 'GitHub deployment request failed',
-        'details' => $error !== '' ? $error : 'HTTP ' . $status
+        'error' => 'GitHub deployment request failed'
     ]);
     exit;
 }
