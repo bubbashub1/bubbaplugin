@@ -21,6 +21,17 @@ function bh_listing_save_setting(PDO $db, string $key, string $value): void {
 function bh_listing_claim_day(PDO $db, string $worker, DateTimeImmutable $now): bool {
     $settings = bh_listing_worker_settings($db);
     if (($settings[$worker.'_enabled'] ?? '0') !== '1' || ($settings[$worker.'_paused'] ?? '0') === '1') return false;
+    // Recheck the current window and active days under the worker lock.
+    $days = json_decode($settings['active_days'] ?? '[1,2,3,4,5,6,7]', true);
+    if (!is_array($days) || !in_array((int)$now->format('N'), array_map('intval', $days), true)) return false;
+    $start = $settings['window_start'] ?? '00:00';
+    $end = $settings['window_end'] ?? '23:59';
+    foreach ([$start, $end] as $time) {
+        if (!preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D', $time)) return false;
+    }
+    $clock = $now->format('H:i');
+    if (($start <= $end && ($clock < $start || $clock > $end)) ||
+        ($start > $end && $clock > $end && $clock < $start)) return false;
     $manual = ($settings[$worker.'_run_now'] ?? '0') === '1';
     if (!bh_listing_daily_due($now, $settings[$worker.'_last_scheduled_day'] ?? '', $settings['preferred_start_time'] ?? '02:00', $manual)) return false;
     // Consume the request before worker setup; later admin requests remain queued.
