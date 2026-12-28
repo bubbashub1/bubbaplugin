@@ -26,32 +26,11 @@ if(empty($_SESSION['bh_admin_authenticated'])) bh_schema_reply(401,['ok'=>false,
 if(($_SERVER['REQUEST_METHOD']??'GET')!=='GET') bh_schema_reply(405,['ok'=>false,'error'=>'GET only. Read-only diagnostic.']);
 try {
     require_once __DIR__.'/db.php';
+    require_once __DIR__.'/lib/listing-directory-schema.php';
     $db=bh_mysql();
-    $database=(string)$db->query('SELECT DATABASE()')->fetchColumn();
-    $tables=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
-    $wanted=[
-        'bh_activities','bh_activity_venues','bh_venues','bh_organisers',
-        'bh_listing_checker_settings','bh_listing_discovery_terms',
-        'bh_listing_check_runs','bh_listing_check_queue','bh_listing_check_findings'
-    ];
-    $report=[];
-    foreach($wanted as $table) {
-        if(!in_array($table,$tables,true)) {
-            $report[$table]=['exists'=>false,'columns'=>[]];
-            continue;
-        }
-        $stmt=$db->query('SHOW COLUMNS FROM `'.$table.'`');
-        $columns=[];
-        foreach($stmt->fetchAll(PDO::FETCH_ASSOC) as $column) {
-            $columns[]=[
-                'name'=>(string)$column['Field'],
-                'type'=>(string)$column['Type'],
-                'nullable'=>(string)$column['Null']==='YES',
-                'key'=>(string)$column['Key']
-            ];
-        }
-        $report[$table]=['exists'=>true,'columns'=>$columns];
-    }
+    $connection=bh_listing_directory_connection($db);
+    $report=bh_listing_directory_schema($db);
+    $readiness=bh_listing_directory_readiness($report);
     $has=static function(string $table,string $column) use($report): bool {
         if(empty($report[$table]['exists'])) return false;
         foreach($report[$table]['columns'] as $item) if($item['name']===$column) return true;
@@ -68,7 +47,9 @@ try {
     bh_schema_reply(200,[
         'ok'=>true,
         'read_only'=>true,
-        'database'=>$database,
+        'database'=>$connection['database'],
+        'connection_fingerprint'=>$connection['connection_fingerprint'],
+        'listing_manager_schema'=>$readiness,
         'checked_at'=>date(DATE_ATOM),
         'tables'=>$report,
         'relationship_hints'=>$relations,

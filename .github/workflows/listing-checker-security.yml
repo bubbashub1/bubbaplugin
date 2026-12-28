@@ -42,6 +42,9 @@ jobs:
           set -eu
           for file in \
             api/admin-listing-checker-settings.php \
+            api/admin-listing-schema-diagnostic.php \
+            api/lib/listing-directory-schema.php \
+            tests/listing-directory-schema-test.php \
             api/admin-listing-health.php \
             api/admin-listing-review.php \
             api/listing-checker-health-cron.php \
@@ -81,6 +84,11 @@ jobs:
         run: php tests/listing-research-approval-test.php
       - name: Test ongoing activity evidence without web requests
         run: php tests/listing-activity-evidence-test.php
+      - name: Test existing directory relationships on disposable MySQL
+        env:
+          LISTING_CHECKER_TEST_MYSQL: "1"
+          MYSQL_PWD: root
+        run: php tests/listing-directory-schema-test.php
       - name: Test existing-installation research migration
         env:
           MYSQL_PWD: root

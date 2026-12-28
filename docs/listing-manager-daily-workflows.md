@@ -46,3 +46,27 @@ been independently verified and approved.
 
 The current standalone API uses the existing bh_mysql() connection helper;
 no connection or credentials are changed here.
+
+## Current directory database verification
+
+Both the public directory and all Listing Manager workers use the existing
+`api/db.php` / `bh_mysql()` connector. The admin settings page shows read-only
+schema compatibility from the authenticated
+`/api/admin-listing-schema-diagnostic.php` endpoint. It reports the active
+database, connection fingerprint, existing columns and relationship support,
+without reading any listing rows, creating tables or exposing credentials.
+The CLI preflight reports the same fingerprint: compare it with the web
+diagnostic on the intended staging environment before activation. A matching
+fingerprint is a target identity check, not evidence of permission to deploy.
+
+The health checker follows the public directory's activity-owned
+`bh_activity_schedules` and direct-venue legacy `bh_sessions` relationships.
+A shared venue does not automatically confer ownership of its sessions.
+Existing modern schedules take precedence over legacy rows for that venue.
+Explicitly free listings are not missing a price. No source table or database
+connection is changed by this update.
+
+If metadata is missing or incompatible, report the precise gap; do not infer
+that a replacement database or table is needed. Request authorised read-only
+verification of the intended staging database before any installation,
+migration, publishing, or scheduling.

@@ -56,7 +56,7 @@ try {
   $action=(string)($input['action']??'');
   if($action==='control') {
     $control=(string)($input['control']??'');
-    $allowed=['health_pause','health_resume','health_run_now','discovery_pause','discovery_resume','discovery_run_now','research_pause','research_resume','research_run_now'];
+    $allowed=['health_pause','health_resume','health_run_now','discovery_pause','discovery_resume','discovery_run_now','research_pause','research_resume','research_run_now','monitor_pause','monitor_resume','monitor_run_now'];
     if(!in_array($control,$allowed,true)) bh_lc_reply(422,['ok'=>false,'error'=>'Unknown worker control']);
     $map=[
       'health_pause'=>['health_paused','1'],'health_resume'=>['health_paused','0'],'health_run_now'=>['health_run_now','1'],

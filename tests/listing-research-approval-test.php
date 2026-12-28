@@ -6,6 +6,7 @@ function rejects(callable $f,string $message):void {try{$f();}catch(InvalidArgum
 $activity=['description'=>null,'price_from'=>null,'booking_url'=>null];
 $suggestions=['description'=>['value'=>'A group for toddlers'],'price_from'=>['value'=>'0.00'],'booking_url'=>['value'=>'https://example.org/book']];
 check(bh_listing_approval_plan($activity,$suggestions,['price_from'])===['price_from'=>'0.00'],'Only ticked field should be applied, free is valid');
+rejects(fn()=>bh_listing_approval_plan(['price_from'=>null,'is_free'=>1],$suggestions,['price_from']),'Explicitly free listing must never acquire a researched price');
 rejects(fn()=>bh_listing_approval_plan(['price_from'=>'2.00'],$suggestions,['price_from']),'Cannot overwrite existing price');
 rejects(fn()=>bh_listing_approval_plan(['description'=>null,'short_description'=>'Existing'],$suggestions,['description']),'Description fallback must be preserved');
 rejects(fn()=>bh_listing_approval_plan($activity,$suggestions,['price_from','price_from']),'Reject duplicate fields');
