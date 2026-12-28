@@ -584,7 +584,9 @@ try {
             'httponly' => true,
             'samesite' => 'Lax',
         ]);
-        session_start();
+        if (!session_start()) {
+            bh_auth_response(503, ['ok'=>false,'error'=>'session_unavailable','message'=>'Sign-in is temporarily unavailable. Please try again shortly.']);
+        }
     }
 
     // Rotate anonymous sessions before sign-in begins, while the browser can
