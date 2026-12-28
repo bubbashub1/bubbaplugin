@@ -13,12 +13,15 @@ check(!bh_listing_directory_readiness([])['schema_compatible'],'Missing metadata
 
 // Run SQL projections only against the disposable loopback CI database. No
 // application connector, environment credentials, network hosts, or real rows.
+// Use ordinary fixture tables in the throwaway CI database: MySQL cannot
+// reference one TEMPORARY table multiple times in a single SELECT (error 1137).
+// The CI service is destroyed at the end of the job, so no DROP is necessary.
 if(getenv('LISTING_CHECKER_TEST_MYSQL')==='1'){
     $db=new PDO('mysql:host=127.0.0.1;port=3306;dbname=listing_checker_test;charset=utf8mb4','root',(string)getenv('MYSQL_PWD'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
-    $db->exec('CREATE TEMPORARY TABLE bh_activities (id INT PRIMARY KEY)');
-    $db->exec('CREATE TEMPORARY TABLE bh_venues (id INT PRIMARY KEY, activity_id INT NULL)');
-    $db->exec('CREATE TEMPORARY TABLE bh_activity_schedules (activity_id INT, venue_id INT, day_of_week INT, start_time TIME, active INT, end_date DATE NULL)');
-    $db->exec('CREATE TEMPORARY TABLE bh_sessions (venue_id INT, day_of_week INT, start_time TIME, price DECIMAL(10,2), end_date DATE NULL)');
+    $db->exec('CREATE TABLE bh_activities (id INT PRIMARY KEY)');
+    $db->exec('CREATE TABLE bh_venues (id INT PRIMARY KEY, activity_id INT NULL)');
+    $db->exec('CREATE TABLE bh_activity_schedules (activity_id INT, venue_id INT, day_of_week INT, start_time TIME, active INT, end_date DATE NULL)');
+    $db->exec('CREATE TABLE bh_sessions (venue_id INT, day_of_week INT, start_time TIME, price DECIMAL(10,2), end_date DATE NULL)');
     $db->exec('INSERT INTO bh_activities VALUES (1),(2),(3),(4)');
     $db->exec('INSERT INTO bh_venues VALUES (10,1),(20,2),(30,NULL),(40,4)');
     $db->exec("INSERT INTO bh_activity_schedules VALUES (1,10,1,'09:00',1,NULL),(3,30,3,'12:00',1,NULL),(4,40,4,'10:00',1,DATE_SUB(CURDATE(),INTERVAL 1 DAY))");
