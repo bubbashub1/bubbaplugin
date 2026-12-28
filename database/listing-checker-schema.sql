@@ -12,6 +12,7 @@ INSERT IGNORE INTO bh_listing_checker_settings (setting_key, setting_value) VALU
  ('health_enabled','0'),
  ('discovery_enabled','0'),
  ('research_enabled','0'),
+ ('monitor_enabled','0'),
  ('research_paused','0'),
  ('research_run_now','0'),
  ('research_batch_size','10'),

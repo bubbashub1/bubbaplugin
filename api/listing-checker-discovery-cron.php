@@ -40,7 +40,21 @@ try{
  $processed=0;$candidates=0;$errors=0;$duplicates=0;$possibleDuplicateCandidates=0;$alreadyListed=0;$searchRequestsMade=0;$verificationRequestsMade=0;$verificationFetched=0;$verificationParsed=0;$verificationStrong=0;$verificationPossible=0;$verificationWeak=0;$verificationSkipped=0;$queriesCompleted=0;$seenThisRun=[];
  $insert=$db->prepare("INSERT INTO bh_listing_check_findings(check_type,activity_id,term_id,candidate_json,finding_type,confidence,source_url,checked_at,review_status) VALUES('discovery',NULL,?,?,?,?,?,NOW(),'new')");
  $existingWebsites=[];
- foreach($db->query("SELECT website FROM bh_activities WHERE website IS NOT NULL AND TRIM(website)<>''")->fetchAll(PDO::FETCH_COLUMN) as $existingWebsite){$existingCanonical=bh_discovery_canonicalize_url((string)$existingWebsite);if($existingCanonical!==null)$existingWebsites[$existingCanonical]=true;}
+ // The original schema stores website on organisers, not always on activities.
+ // Never suppress all groups merely because they share an organiser website.
+ $activityColumns=$db->query('SHOW COLUMNS FROM bh_activities')->fetchAll(PDO::FETCH_COLUMN);
+ if(in_array('website',$activityColumns,true)){
+  foreach($db->query("SELECT website FROM bh_activities WHERE website IS NOT NULL AND TRIM(website)<>''")->fetchAll(PDO::FETCH_COLUMN) as $existingWebsite){$existingCanonical=bh_discovery_canonicalize_url((string)$existingWebsite);if($existingCanonical!==null)$existingWebsites[$existingCanonical]=true;}
+ }
+ // Include every archived candidate, even older records with noncanonical stored URLs.
+ $archivedUrls=[];
+ $archive=$db->query("SELECT source_url,candidate_json FROM bh_listing_check_findings WHERE check_type='discovery' AND finding_type='discovery_candidate' AND review_status='rejected'");
+ while($record=$archive->fetch(PDO::FETCH_ASSOC)){
+  $candidate=json_decode((string)$record['candidate_json'],true)?:[];
+  foreach([$record['source_url'],$candidate['website']??null,$candidate['canonical_website']??null] as $url){
+   if(is_string($url)&&($canonical=bh_discovery_canonicalize_url($url))!==null)$archivedUrls[$canonical]=true;
+  }
+ }
  $seen=$db->prepare("SELECT id FROM bh_listing_check_findings WHERE check_type='discovery' AND source_url=? LIMIT 1");
  $knownCandidates=[];
  $knownQuery=$db->query("SELECT id,candidate_json,source_url FROM bh_listing_check_findings WHERE check_type='discovery' AND review_status IN ('new','follow_up','approved') AND candidate_json IS NOT NULL ORDER BY id DESC LIMIT 500");
@@ -76,6 +90,7 @@ try{
      if($source===null)continue;
      $canonicalUrl=bh_discovery_canonicalize_url($source);
      if($canonicalUrl===null||strlen($canonicalUrl)>1000)continue;
+     if(isset($archivedUrls[$canonicalUrl])){$duplicates++;continue;}
      if(isset($existingWebsites[$canonicalUrl])){$alreadyListed++;continue;}
      if(isset($seenThisRun[$canonicalUrl])){$duplicates++;continue;}
      $seen->execute([$canonicalUrl]);if($seen->fetchColumn()){$duplicates++;$seenThisRun[$canonicalUrl]=true;continue;}

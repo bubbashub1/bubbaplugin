@@ -56,6 +56,9 @@ jobs:
             tests/listing-discovery-test.php \
             tests/listing-safe-fetch-test.php \
             tests/listing-research-evidence-test.php \
+            api/listing-checker-monitor-cron.php \
+            api/lib/listing-activity-evidence.php \
+            tests/listing-activity-evidence-test.php \
             api/lib/listing-checker-cycle.php \
             api/lib/listing-research-approval.php \
             tests/listing-checker-cycle-test.php \
@@ -76,6 +79,8 @@ jobs:
         run: php tests/listing-checker-cycle-test.php
       - name: Test admin approval allowlist and non-overwrite rules
         run: php tests/listing-research-approval-test.php
+      - name: Test ongoing activity evidence without web requests
+        run: php tests/listing-activity-evidence-test.php
       - name: Test existing-installation research migration
         env:
           MYSQL_PWD: root
@@ -159,6 +164,9 @@ jobs:
           grep -q "auto_research_suggestions" api/listing-checker-research-cron.php
           grep -q "No listing data was changed" api/listing-checker-research-cron.php
           grep -q "PHP_SAPI !== 'cli'" api/listing-checker-preflight.php
+          grep -q "PHP_SAPI !== 'cli'" api/listing-checker-monitor-cron.php
+          ! grep -q "UPDATE bh_activities" api/listing-checker-monitor-cron.php
+          ! grep -q "DELETE FROM bh_activities" api/listing-checker-monitor-cron.php
           grep -q "GET_LOCK" api/listing-checker-health-cron.php
           grep -q "GET_LOCK" api/listing-checker-discovery-cron.php
           ! grep -q "CURLOPT_FOLLOWLOCATION=>true" api/listing-checker-discovery-cron.php

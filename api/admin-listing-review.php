@@ -49,7 +49,12 @@ try {
   $stmt=$db->prepare($sql);$stmt->execute($status==='all'?[]:[$status]);$rows=$stmt->fetchAll(PDO::FETCH_ASSOC);
   foreach($rows as &$row){$row['candidate']=json_decode((string)$row['candidate_json'],true)?:[];$row['applicable_fields']=array_values(array_intersect(array_keys(bh_listing_approval_fields()),$cols));unset($row['candidate_json']);}unset($row);
   $counts=[];foreach($db->query('SELECT review_status,COUNT(*) AS total FROM bh_listing_check_findings GROUP BY review_status')->fetchAll(PDO::FETCH_ASSOC) as $r)$counts[$r['review_status']]=(int)$r['total'];
-  bh_lcr_reply(200,['ok'=>true,'csrf'=>$_SESSION['bh_listing_review_csrf'],'items'=>$rows,'counts'=>$counts,'limit'=>$limit,'offset'=>$offset]);
+  $organisers=[];
+  if(in_array('bh_organisers',$tables,true)){
+   $orgCols=$db->query('SHOW COLUMNS FROM bh_organisers')->fetchAll(PDO::FETCH_COLUMN);
+   if(in_array('id',$orgCols,true)&&in_array('organisation_name',$orgCols,true))$organisers=$db->query('SELECT id,organisation_name FROM bh_organisers ORDER BY organisation_name,id LIMIT 1000')->fetchAll(PDO::FETCH_ASSOC);
+  }
+  bh_lcr_reply(200,['ok'=>true,'csrf'=>$_SESSION['bh_listing_review_csrf'],'items'=>$rows,'organisers'=>$organisers,'counts'=>$counts,'limit'=>$limit,'offset'=>$offset]);
  }
  if($method!=='POST')bh_lcr_reply(405,['ok'=>false,'error'=>'Method not allowed']);
   $origin=(string)($_SERVER['HTTP_ORIGIN']??'');$host=(string)($_SERVER['HTTP_HOST']??'');
@@ -73,6 +78,45 @@ try {
   $insert=$db->prepare("INSERT INTO bh_listing_check_findings(check_type,activity_id,term_id,candidate_json,finding_type,confidence,source_url,checked_at,review_status) VALUES('discovery',?,NULL,?,'manual_research_source',NULL,?,NOW(),'new')");
   $insert->execute([$activityId,json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE),$source]);
   bh_lcr_reply(200,['ok'=>true,'message'=>'Source saved to the Listing Review Queue. It has not changed the listing.','finding_id'=>(int)$db->lastInsertId()]);
+ }
+ if(in_array($action,['save_discovery_draft','approve_discovery_draft'],true)){
+  $id=(int)($input['id']??0);$draft=$input['draft']??null;
+  if($id<1||!is_array($draft))bh_lcr_reply(422,['ok'=>false,'error'=>'Draft details are required.']);
+  $db->beginTransaction();
+  try{
+   $q=$db->prepare("SELECT candidate_json,review_status,activity_id FROM bh_listing_check_findings WHERE id=? AND check_type='discovery' AND finding_type='discovery_candidate' FOR UPDATE");$q->execute([$id]);$finding=$q->fetch(PDO::FETCH_ASSOC);
+   if(!$finding||!in_array($finding['review_status'],['new','follow_up'],true)||$finding['activity_id'])throw new DomainException('This discovery draft is no longer awaiting review.');
+   $candidate=json_decode((string)$finding['candidate_json'],true,512,JSON_THROW_ON_ERROR);
+   $title=trim((string)($draft['title']??''));$description=trim((string)($draft['description']??''));$website=trim((string)($draft['website']??''));$booking=trim((string)($draft['booking_url']??''));$price=trim((string)($draft['price_from']??''));$organiser=(int)($draft['organiser_id']??0);
+   if($title===''||strlen($title)>190||strlen($description)>6000)throw new InvalidArgumentException('Enter a title (up to 190 characters) and description (up to 6000 characters).');
+   if($website!=='')$website=bh_listing_approval_value('website',$website);
+   if($booking!=='')$booking=bh_listing_approval_value('booking_url',$booking);
+   if($price!=='')$price=bh_listing_approval_value('price_from',$price);
+   $candidate['draft']=['title'=>$title,'description'=>$description,'website'=>$website,'booking_url'=>$booking,'price_from'=>$price,'organiser_id'=>$organiser];
+   $activityId=null;$status='follow_up';
+   if($action==='approve_discovery_draft'){
+    if($organiser<1)throw new InvalidArgumentException('Choose an existing organiser before creating the directory draft.');
+    $columns=$db->query('SHOW COLUMNS FROM bh_activities')->fetchAll(PDO::FETCH_COLUMN);
+    $required=['organiser_id','title','slug','status'];
+    if(array_diff($required,$columns))throw new DomainException('Current activity schema does not support safe draft creation.');
+    $q=$db->prepare('SELECT id FROM bh_organisers WHERE id=? FOR UPDATE');$q->execute([$organiser]);if(!$q->fetchColumn())throw new DomainException('Selected organiser no longer exists.');
+    $q=$db->prepare('SELECT id FROM bh_activities WHERE organiser_id=? AND LOWER(TRIM(title))=LOWER(TRIM(?)) LIMIT 1');$q->execute([$organiser,$title]);if($q->fetchColumn())throw new DomainException('An activity with this title already exists for the selected organiser.');
+    $values=['organiser_id'=>$organiser,'title'=>$title,'slug'=>'discovery-'.$id.'-'.substr(bin2hex(random_bytes(6)),0,12),'status'=>'draft'];
+    foreach(['description'=>$description,'website'=>$website,'booking_url'=>$booking,'price_from'=>$price] as $field=>$value){
+     if($value!==''&&in_array($field,$columns,true))$values[$field]=$value;
+    }
+    // The original website/source stays in the finding if the activity schema has no website field.
+    $create=$db->prepare('INSERT INTO bh_activities ('.implode(',',array_keys($values)).') VALUES ('.implode(',',array_fill(0,count($values),'?')).')');
+    $create->execute(array_values($values));$activityId=(int)$db->lastInsertId();
+    $candidate['created_activity_id']=$activityId;$status='approved';
+   }
+   $q=$db->prepare('UPDATE bh_listing_check_findings SET candidate_json=?,activity_id=?,review_status=?,reviewed_at=NOW() WHERE id=?');
+   $q->execute([json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR),$activityId,$status,$id]);
+   $db->commit();
+   bh_lcr_reply(200,['ok'=>true,'message'=>$activityId?'Directory draft created (not published).':'Discovery draft edits saved.']);
+  }catch(InvalidArgumentException $e){$db->rollBack();bh_lcr_reply(422,['ok'=>false,'error'=>$e->getMessage()]);}
+   catch(DomainException $e){$db->rollBack();bh_lcr_reply(409,['ok'=>false,'error'=>$e->getMessage()]);}
+   catch(Throwable $e){$db->rollBack();throw $e;}
  }
  if($action==='apply_suggestions'){
   $id=(int)($input['id']??0);$selected=$input['fields']??null;
@@ -107,9 +151,11 @@ try {
  if($id<1||!in_array($status,['new','correct','incorrect','follow_up','approved','rejected','resolved'],true))bh_lcr_reply(422,['ok'=>false,'error'=>'Invalid review update.']);
  if($status==='approved'){
   $check=$db->prepare("SELECT finding_type FROM bh_listing_check_findings WHERE id=?");$check->execute([$id]);
-  if($check->fetchColumn()==='auto_research_suggestions')bh_lcr_reply(422,['ok'=>false,'error'=>'Use Apply selected fields to approve research changes.']);
+  $type=$check->fetchColumn();
+  if($type==='auto_research_suggestions')bh_lcr_reply(422,['ok'=>false,'error'=>'Use Apply selected fields to approve research changes.']);
+  if($type==='discovery_candidate')bh_lcr_reply(422,['ok'=>false,'error'=>'Use Create directory draft to approve discovery.']);
  }
- $stmt=$db->prepare('UPDATE bh_listing_check_findings SET review_status=?,reviewed_at=NOW() WHERE id=?');$stmt->execute([$status,$id]);
- if(!$stmt->rowCount()){$check=$db->prepare('SELECT id FROM bh_listing_check_findings WHERE id=?');$check->execute([$id]);if(!$check->fetchColumn())bh_lcr_reply(404,['ok'=>false,'error'=>'Finding not found.']);}
+ $stmt=$db->prepare("UPDATE bh_listing_check_findings SET review_status=?,reviewed_at=NOW() WHERE id=? AND NOT (finding_type='discovery_candidate' AND activity_id IS NOT NULL)");$stmt->execute([$status,$id]);
+ if(!$stmt->rowCount()){$check=$db->prepare('SELECT finding_type,activity_id FROM bh_listing_check_findings WHERE id=?');$check->execute([$id]);$existing=$check->fetch(PDO::FETCH_ASSOC);if(!$existing)bh_lcr_reply(404,['ok'=>false,'error'=>'Finding not found.']);if($existing['finding_type']==='discovery_candidate'&&$existing['activity_id'])bh_lcr_reply(409,['ok'=>false,'error'=>'This discovery already created a directory draft. Manage the listing in Activity Manager.']);}
  bh_lcr_reply(200,['ok'=>true,'message'=>'Review status saved.']);
 } catch(Throwable $e){error_log('Listing review queue: '.$e->getMessage());bh_lcr_reply(500,['ok'=>false,'error'=>'Unable to load or update the review queue.']);}
