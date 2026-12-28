@@ -3,10 +3,11 @@ declare(strict_types=1);
 /**
  * CLI-only discovery worker. Uses Bing's public RSS search response; no paid API key.
  * Results are unverified leads for admin review, never new/published listings.
- * Run alongside the health worker from server cron every four hours.
+ * Run alongside the health worker from server cron on a daily schedule.
  */
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__.'/db.php';
+require_once __DIR__.'/lib/listing-checker-cycle.php';
 require_once __DIR__.'/lib/safe-fetch.php';
 require_once __DIR__.'/lib/discovery.php';
 require_once __DIR__.'/lib/discovery-evidence.php';
@@ -23,13 +24,12 @@ $days=json_decode($get('active_days','[1,2,3,4,5,6,7]'),true)?:[1,2,3,4,5,6,7];
 if(!in_array((int)$now->format('N'),array_map('intval',$days),true)){echo "Not an active day\n";exit;}
 $start=$get('window_start','00:00');$end=$get('window_end','23:59');
 if(($start<=$end&&($clock<$start||$clock>$end))||($start>$end&&$clock>$end&&$clock<$start)){echo "Outside run window\n";exit;}
-$interval=max(1,min(24,(int)$get('interval_hours','4')));$preferred=$get('preferred_start_time','00:00');
-$last=$db->query("SELECT MAX(finished_at) FROM bh_listing_check_runs WHERE check_type='discovery' AND status='completed'")->fetchColumn();
-if(!$manualRun&&!$last&&$clock<$preferred){echo "Waiting for preferred first-run time\n";exit;}
-if(!$manualRun&&$last&&new DateTimeImmutable((string)$last,$tz)>$now->modify('-'.$interval.' hours')){echo "Not due yet\n";exit;}
 $lock=$db->query("SELECT GET_LOCK('bh_listing_checker_discovery',0)")->fetchColumn();if((int)$lock!==1){echo "Discovery worker already running\n";exit;}
 $runId=0;
 try{
+ if(!bh_listing_claim_day($db,'discovery',$now)){echo "Not due or worker disabled/paused\n";return;}
+ $settings=bh_listing_worker_settings($db);$get=static fn($k,$d='')=>(string)($settings[$k]??$d);
+ $manualRun=$get('discovery_run_now','0')==='1';
  $run=$db->prepare("INSERT INTO bh_listing_check_runs(check_type,status,started_at) VALUES('discovery','running',NOW())");$run->execute();$runId=(int)$db->lastInsertId();
  if($manualRun){$clear=$db->prepare("INSERT INTO bh_listing_checker_settings(setting_key,setting_value) VALUES(?, '0') ON DUPLICATE KEY UPDATE setting_value='0'");$clear->execute(['discovery_run_now']);}
  $batch=max(1,min(100,(int)$get('batch_size','30')));$requestBudgets=bh_discovery_request_budgets((int)$get('request_limit','30'));$requestLimit=$requestBudgets['total'];$searchRequestLimit=$requestBudgets['search'];$verificationRequestLimit=$requestBudgets['verification'];$runtime=max(30,min(600,(int)$get('max_runtime_seconds','240')));$deadline=microtime(true)+$runtime;

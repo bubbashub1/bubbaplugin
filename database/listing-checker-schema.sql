@@ -16,7 +16,7 @@ INSERT IGNORE INTO bh_listing_checker_settings (setting_key, setting_value) VALU
  ('research_run_now','0'),
  ('research_batch_size','10'),
  ('research_ai_enabled','0'),
- ('interval_hours','4'),
+ ('interval_hours','24'),
  ('preferred_start_time','02:00'),
  ('window_start','00:00'),
  ('window_end','23:59'),

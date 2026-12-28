@@ -69,7 +69,7 @@ try {
     bh_lc_reply(200,['ok'=>true,'message'=>str_ends_with($control,'run_now')?'Manual run queued. It will run only when the worker is enabled, resumed and inside its allowed day/time window.':'Worker control saved.']);
   }
   if($action==='save_settings') {
-    $allowed=['health_enabled','discovery_enabled','research_enabled','research_ai_enabled','interval_hours','preferred_start_time','window_start','window_end','active_days','timezone','batch_size','max_runtime_seconds','request_limit','stale_after_days'];
+    $allowed=['health_enabled','discovery_enabled','research_enabled','research_ai_enabled','interval_hours','preferred_start_time','window_start','window_end','active_days','timezone','research_batch_size','batch_size','max_runtime_seconds','request_limit','stale_after_days'];
     $values=$input['settings']??[];
     if(!is_array($values)) bh_lc_reply(422,['ok'=>false,'error'=>'Settings are invalid']);
     $validated=[];
@@ -88,7 +88,7 @@ try {
         if(!is_string($v)||!preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/',$v)) bh_lc_reply(422,['ok'=>false,'error'=>'Times must use 24-hour HH:MM format']);
       } else {
         $v=filter_var($v,FILTER_VALIDATE_INT);
-        $limits=['interval_hours'=>[1,24],'batch_size'=>[1,100],'max_runtime_seconds'=>[30,600],'request_limit'=>[1,200],'stale_after_days'=>[30,1095]];
+        $limits=['interval_hours'=>[1,24],'batch_size'=>[1,100],'research_batch_size'=>[1,100],'max_runtime_seconds'=>[30,600],'request_limit'=>[1,200],'stale_after_days'=>[30,1095]];
         [$min,$max]=$limits[$key];
         if($v===false||$v<$min||$v>$max) bh_lc_reply(422,['ok'=>false,'error'=>'One of the numeric settings is outside its allowed range']);
         $v=(string)$v;

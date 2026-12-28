@@ -1,11 +1,12 @@
 <?php
 declare(strict_types=1);
 /**
- * CLI-only existing-listing checker. Run from server cron every four hours.
+ * CLI-only existing-listing checker. Run from server cron on a daily schedule.
  * Requires database/listing-checker-schema.sql. Never changes live listings.
  */
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__.'/db.php';
+require_once __DIR__.'/lib/listing-checker-cycle.php';
 $db=bh_mysql();
 $required=['bh_listing_checker_settings','bh_listing_check_queue','bh_listing_check_runs','bh_listing_check_findings'];
 foreach($required as $table){$q=$db->query('SHOW TABLES LIKE '.$db->quote($table));if(!$q->fetchColumn()){fwrite(STDERR,"Migration required: apply database/listing-checker-schema.sql
@@ -24,17 +25,14 @@ if(!in_array((int)$now->format('N'),array_map('intval',$days),true)){echo "Not a
 $start=$get('window_start','00:00');$end=$get('window_end','23:59');$clock=$now->format('H:i');
 if(($start<=$end&&($clock<$start||$clock>$end))||($start>$end&&$clock>$end&&$clock<$start)){echo "Outside run window
 ";exit;}
-$interval=max(1,min(24,(int)$get('interval_hours','4')));
-$preferred=$get('preferred_start_time','00:00');
-$last=$db->query("SELECT MAX(finished_at) FROM bh_listing_check_runs WHERE check_type='health' AND status='completed'")->fetchColumn();
-if(!$manualRun&&!$last&&$clock<$preferred){echo "Waiting for preferred first-run time
-";exit;}
-if(!$manualRun&&$last&&new DateTimeImmutable((string)$last,$tz)>$now->modify('-'.$interval.' hours')){echo "Not due yet
-";exit;}
+$interval=24;
 $lock=$db->query("SELECT GET_LOCK('bh_listing_checker_health',0)")->fetchColumn();if((int)$lock!==1){echo "Worker already running
 ";exit;}
 $runId=0;
 try{
+ if(!bh_listing_claim_day($db,'health',$now)){echo "Not due or worker disabled/paused\n";return;}
+ $settings=bh_listing_worker_settings($db);$get=static fn($k,$d='')=>(string)($settings[$k]??$d);
+ $manualRun=$get('health_run_now','0')==='1';
  $cols=$db->query("SHOW COLUMNS FROM bh_activities")->fetchAll(PDO::FETCH_COLUMN);if(!$cols||!in_array('id',$cols,true))throw new RuntimeException('bh_activities table unavailable');
  $tableNames=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);$tableSet=array_fill_keys($tableNames,true);
  $columnsFor=static function(string $table) use($db,$tableSet): array {return isset($tableSet[$table])?$db->query('SHOW COLUMNS FROM `'.$table.'`')->fetchAll(PDO::FETCH_COLUMN):[];};
@@ -42,6 +40,7 @@ try{
  $venueCols=$columnsFor('bh_venues');
  $linkCols=$columnsFor('bh_activity_venues');
  $scheduleCols=$columnsFor('bh_activity_schedules');
+ $sessionCols=$columnsFor('bh_sessions');
  $hasOrg=in_array('organiser_id',$cols,true)&&in_array('id',$orgCols,true);
  $hasVenueLink=in_array('activity_id',$linkCols,true)&&in_array('venue_id',$linkCols,true)&&in_array('id',$venueCols,true);
  $hasDirectVenue=in_array('activity_id',$venueCols,true)&&in_array('id',$venueCols,true);
@@ -51,8 +50,11 @@ try{
  $q=$db->prepare("INSERT INTO bh_listing_check_runs(check_type,status,started_at) VALUES('health','running',NOW())");$q->execute();$runId=(int)$db->lastInsertId();
  if($manualRun){$clear=$db->prepare("INSERT INTO bh_listing_checker_settings(setting_key,setting_value) VALUES(?, '0') ON DUPLICATE KEY UPDATE setting_value='0'");$clear->execute(['health_run_now']);}
  $limit=max(1,min(100,(int)$get('batch_size','30')));$runtime=max(30,min(600,(int)$get('max_runtime_seconds','240')));$deadline=microtime(true)+$runtime;
- $due=$db->prepare("SELECT id,target_id FROM bh_listing_check_queue WHERE check_type='health' AND status IN('pending','failed') AND (next_check_at IS NULL OR next_check_at<=NOW()) ORDER BY COALESCE(next_check_at,created_at),id LIMIT ?");$due->bindValue(1,$limit,PDO::PARAM_INT);$due->execute();$queue=$due->fetchAll(PDO::FETCH_ASSOC);
- $fields=['title','description','short_description','category','age_range','booking_url','facebook_url','instagram_url','image_path','start_date','end_date','next_session_date','updated_at'];
+ $titleExpr=in_array('title',$cols,true)?"COALESCE(a.title,'')":"''";
+ [$cursorTitle,$cursorId]=bh_listing_cursor($settings,'health');
+ $due=$db->prepare("SELECT q.id,q.target_id,".$titleExpr." AS cursor_title FROM bh_listing_check_queue q LEFT JOIN bh_activities a ON a.id=q.target_id WHERE q.check_type='health' AND q.status IN('pending','failed') AND (q.next_check_at IS NULL OR q.next_check_at<=NOW()) ORDER BY CASE WHEN ".$titleExpr.">? OR (".$titleExpr."=? AND q.target_id>?) THEN 0 ELSE 1 END,".$titleExpr.",q.target_id LIMIT ".$limit);
+ $due->execute([$cursorTitle,$cursorTitle,$cursorId]);$queue=$due->fetchAll(PDO::FETCH_ASSOC);
+ $fields=['title','description','short_description','category','age_range','booking_url','facebook_url','instagram_url','image_path','start_date','end_date','next_session_date','price_from','updated_at'];
  $select=['a.id'];foreach($fields as $f)if(in_array($f,$cols,true))$select[]='a.`'.$f.'`';
  $fallbacks=[
   'website'=>['activity'=>'website','organiser'=>'website'],
@@ -73,6 +75,15 @@ try{
    if($venueParts)$parts[]='NULLIF(COALESCE('.implode(',',$venueParts)."),'')";
   }
   if($parts)$select[]='COALESCE('.implode(',',$parts).') AS `'.$alias.'`';
+ }
+ // Current schema links sessions to venues, not directly to activities.
+ if(in_array('venue_id',$sessionCols,true)&&in_array('day_of_week',$sessionCols,true)&&in_array('start_time',$sessionCols,true)&&($hasDirectVenue||$hasVenueLink)){
+  $venueConditions=[];
+  if($hasDirectVenue)$venueConditions[]='EXISTS (SELECT 1 FROM bh_venues v WHERE v.id=s.venue_id AND v.activity_id=a.id)';
+  if($hasVenueLink)$venueConditions[]='EXISTS (SELECT 1 FROM bh_activity_venues av WHERE av.venue_id=s.venue_id AND av.activity_id=a.id)';
+  $sessionWhere='('.implode(' OR ',$venueConditions).')'.(in_array('end_date',$sessionCols,true)?' AND (s.end_date IS NULL OR s.end_date>=CURDATE())':'');
+  $select[]='(SELECT COUNT(*) FROM bh_sessions s WHERE '.$sessionWhere.' AND s.day_of_week IS NOT NULL AND s.start_time IS NOT NULL) AS current_session_count';
+  if(in_array('price',$sessionCols,true))$select[]='(SELECT COUNT(*) FROM bh_sessions s WHERE '.$sessionWhere.' AND s.price IS NOT NULL AND s.price>=0) AS priced_session_count';
  }
  if($hasSchedules&&in_array('active',$scheduleCols,true)){
   $select[]='(SELECT COUNT(*) FROM bh_activity_schedules s WHERE s.activity_id=a.id AND s.active=1) AS active_schedule_count';
@@ -103,6 +114,7 @@ try{
  foreach($queue as $item){
   if(microtime(true)>$deadline)break;
   $qid=(int)$item['id'];$aid=(int)$item['target_id'];
+  bh_listing_checkpoint($db,'health',(string)$item['cursor_title'],$aid);
   try{
    $read->execute([$aid]);$row=$read->fetch(PDO::FETCH_ASSOC);
    if(!$row){$markSkipped->execute(['Activity no longer exists',$qid]);$skipped++;continue;}
@@ -126,6 +138,8 @@ try{
    if(in_array('contact_email',$cols,true)){$email=trim((string)($row['contact_email']??''));if($email!==''&&!filter_var($email,FILTER_VALIDATE_EMAIL))$record($aid,'invalid_email',['field'=>'contact_email']);}
    if(in_array('postcode',$cols,true)){$postcode=trim((string)($row['postcode']??''));if($postcode!==''&&!preg_match('/^[A-Z]{1,2}[0-9][A-Z0-9]?\\s*[0-9][A-Z]{2}$/i',$postcode))$record($aid,'invalid_postcode',['field'=>'postcode','value'=>$postcode]);}
    foreach(['start_date','end_date','next_session_date'] as $key){if(!in_array($key,$cols,true))continue;$v=trim((string)($row[$key]??''));if($v!==''&&strtotime($v)!==false&&strtotime($v)<strtotime('today')){$record($aid,'past_session_date',['field'=>$key,'value'=>$v]);break;}}
+   if((array_key_exists('price_from',$row)||array_key_exists('priced_session_count',$row))&&!bh_listing_price_known($row['price_from']??null)&&(int)($row['priced_session_count']??0)===0)$record($aid,'missing_price',['field'=>'price_from','note'=>'No price recorded on the activity or current sessions. Free activities may use zero.']);
+   if(array_key_exists('current_session_count',$row)&&((int)$row['current_session_count']+(int)($row['active_schedule_count']??0))===0)$record($aid,'missing_timetable',['field'=>'timetable','note'=>'No current recurring session or active schedule recorded.']);
    $activeSchedules=(int)($row['active_schedule_count']??0);$openEndedSchedules=(int)($row['schedule_open_ended_count']??0);$lastScheduleDate=trim((string)($row['schedule_end_date']??''));
    if($activeSchedules>0&&$openEndedSchedules===0&&$lastScheduleDate!==''&&strtotime($lastScheduleDate)!==false&&strtotime($lastScheduleDate)<strtotime('today'))$record($aid,'expired_active_schedules',['active_schedule_count'=>$activeSchedules,'latest_end_date'=>$lastScheduleDate]);
    $updated=trim((string)($row['updated_at']??''));if($updated!==''&&strtotime($updated)!==false&&strtotime($updated)<strtotime('-'.$staleAfterDays.' days'))$record($aid,'stale_listing',['field'=>'updated_at','value'=>$updated,'stale_after_days'=>$staleAfterDays]);
@@ -148,6 +162,8 @@ try{
    // Resolve only outstanding checker findings that this successful pass no longer detects.
    // Preserve every explicit admin decision (approved/rejected/correct/incorrect).
    $knownTypes=['missing_description','missing_website','missing_booking_link','missing_email','missing_telephone','missing_facebook','missing_instagram','missing_age_range','missing_category','missing_location','missing_postcode','missing_image','invalid_url','invalid_email','invalid_postcode','past_session_date','stale_listing','possible_duplicate','expired_active_schedules'];
+   if(array_key_exists('price_from',$row)||array_key_exists('priced_session_count',$row))$knownTypes[]='missing_price';
+   if(array_key_exists('current_session_count',$row))$knownTypes[]='missing_timetable';
    $resolve=$db->prepare("UPDATE bh_listing_check_findings SET review_status='resolved',reviewed_at=NOW() WHERE check_type='health' AND activity_id=? AND review_status IN('new','follow_up') AND finding_type=?");
    foreach($knownTypes as $knownType){if(!isset($detectedTypes[$knownType]))$resolve->execute([$aid,$knownType]);}
    $markDone->execute([$qid]);$done++;

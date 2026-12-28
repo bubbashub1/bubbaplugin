@@ -15,7 +15,7 @@ session_start();
 function bh_lcr_reply(int $status,array $data): never { http_response_code($status); echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE); exit; }
 if(empty($_SESSION['bh_admin_authenticated'])) bh_lcr_reply(401,['ok'=>false,'error'=>'Admin login required.']);
 try {
- require_once __DIR__.'/db.php'; $db=bh_mysql();
+ require_once __DIR__.'/db.php'; require_once __DIR__.'/lib/listing-research-approval.php'; $db=bh_mysql();
  foreach(['bh_listing_check_findings','bh_activities'] as $table){$q=$db->query('SHOW TABLES LIKE '.$db->quote($table));if(!$q->fetchColumn())bh_lcr_reply(503,['ok'=>false,'error'=>'Listing Checker database migration is required.']);}
  $_SESSION['bh_listing_review_csrf']??=bin2hex(random_bytes(32));
  $method=$_SERVER['REQUEST_METHOD']??'GET';
@@ -25,8 +25,9 @@ try {
   $limit=max(1,min(100,(int)($_GET['limit']??50)));$offset=max(0,min(100000,(int)($_GET['offset']??0)));
   $where=$status==='all'?'':' WHERE f.review_status=?';
   $cols=$db->query('SHOW COLUMNS FROM bh_activities')->fetchAll(PDO::FETCH_COLUMN);
-  $venueCols=$db->query('SHOW COLUMNS FROM bh_venues')->fetchAll(PDO::FETCH_COLUMN);
-  $linkCols=$db->query('SHOW COLUMNS FROM bh_activity_venues')->fetchAll(PDO::FETCH_COLUMN);
+  $tables=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
+  $venueCols=in_array('bh_venues',$tables,true)?$db->query('SHOW COLUMNS FROM bh_venues')->fetchAll(PDO::FETCH_COLUMN):[];
+  $linkCols=in_array('bh_activity_venues',$tables,true)?$db->query('SHOW COLUMNS FROM bh_activity_venues')->fetchAll(PDO::FETCH_COLUMN):[];
   $title=in_array('title',$cols,true)?'a.title':'NULL';
   $townParts=[];$regionParts=[];
   if(in_array('town',$cols,true))$townParts[]="NULLIF(a.town,'')";
@@ -46,7 +47,7 @@ try {
   $region=$regionParts?'COALESCE('.implode(',',$regionParts).')':'NULL';
   $sql="SELECT f.id,f.check_type,f.activity_id,f.term_id,f.candidate_json,f.finding_type,f.confidence,f.source_url,f.checked_at,f.review_status,".$title." AS activity_title,".$town." AS activity_town,".$region." AS activity_region FROM bh_listing_check_findings f LEFT JOIN bh_activities a ON a.id=f.activity_id".$where." ORDER BY f.checked_at DESC,f.id DESC LIMIT ".$limit." OFFSET ".$offset;
   $stmt=$db->prepare($sql);$stmt->execute($status==='all'?[]:[$status]);$rows=$stmt->fetchAll(PDO::FETCH_ASSOC);
-  foreach($rows as &$row){$row['candidate']=json_decode((string)$row['candidate_json'],true)?:[];unset($row['candidate_json']);}unset($row);
+  foreach($rows as &$row){$row['candidate']=json_decode((string)$row['candidate_json'],true)?:[];$row['applicable_fields']=array_values(array_intersect(array_keys(bh_listing_approval_fields()),$cols));unset($row['candidate_json']);}unset($row);
   $counts=[];foreach($db->query('SELECT review_status,COUNT(*) AS total FROM bh_listing_check_findings GROUP BY review_status')->fetchAll(PDO::FETCH_ASSOC) as $r)$counts[$r['review_status']]=(int)$r['total'];
   bh_lcr_reply(200,['ok'=>true,'csrf'=>$_SESSION['bh_listing_review_csrf'],'items'=>$rows,'counts'=>$counts,'limit'=>$limit,'offset'=>$offset]);
  }
@@ -73,9 +74,41 @@ try {
   $insert->execute([$activityId,json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE),$source]);
   bh_lcr_reply(200,['ok'=>true,'message'=>'Source saved to the Listing Review Queue. It has not changed the listing.','finding_id'=>(int)$db->lastInsertId()]);
  }
+ if($action==='apply_suggestions'){
+  $id=(int)($input['id']??0);$selected=$input['fields']??null;
+  if($id<1||!is_array($selected)||!array_is_list($selected))bh_lcr_reply(422,['ok'=>false,'error'=>'Select suggestions to apply.']);
+  $db->beginTransaction();
+  try{
+   $q=$db->prepare("SELECT activity_id,candidate_json,review_status FROM bh_listing_check_findings WHERE id=? AND check_type='research' AND finding_type='auto_research_suggestions' FOR UPDATE");$q->execute([$id]);$finding=$q->fetch(PDO::FETCH_ASSOC);
+   if(!$finding||!in_array($finding['review_status'],['new','follow_up'],true))throw new DomainException('This finding is no longer pending review.');
+   $candidate=json_decode((string)$finding['candidate_json'],true,512,JSON_THROW_ON_ERROR);
+   $q=$db->prepare('SELECT * FROM bh_activities WHERE id=? FOR UPDATE');$q->execute([(int)$finding['activity_id']]);$activity=$q->fetch(PDO::FETCH_ASSOC);
+   if(!$activity)throw new DomainException('Listing no longer exists.');
+   $updates=bh_listing_approval_plan($activity,(array)($candidate['suggested_fields']??[]),$selected);
+   $assignments=[];foreach(array_keys($updates) as $field)$assignments[]='`'.$field.'`=?';
+   // Identifiers come exclusively from the allowlist; values come from the locked stored finding.
+   $apply=$db->prepare('UPDATE bh_activities SET '.implode(',',$assignments).' WHERE id=?');
+   $apply->execute([...array_values($updates),(int)$finding['activity_id']]);
+   foreach($updates as $field=>$value){
+    $candidate['applied_fields'][$field]=['old_value'=>$activity[$field]??null,'value'=>$value,'suggestion'=>$candidate['suggested_fields'][$field],'applied_at'=>gmdate('c')];
+    unset($candidate['suggested_fields'][$field]);
+   }
+   $status=empty($candidate['suggested_fields'])?'approved':'follow_up';
+   $save=$db->prepare('UPDATE bh_listing_check_findings SET candidate_json=?,review_status=?,reviewed_at=NOW() WHERE id=?');
+   $save->execute([json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR),$status,$id]);
+   $db->commit();
+   bh_lcr_reply(200,['ok'=>true,'message'=>count($updates).' selected field(s) applied. Unselected suggestions remain for review.']);
+  }catch(InvalidArgumentException $e){$db->rollBack();bh_lcr_reply(422,['ok'=>false,'error'=>$e->getMessage()]);}
+   catch(DomainException $e){$db->rollBack();bh_lcr_reply(409,['ok'=>false,'error'=>$e->getMessage()]);}
+   catch(Throwable $e){$db->rollBack();throw $e;}
+ }
  if($action!=='update_status')bh_lcr_reply(422,['ok'=>false,'error'=>'Unknown review action.']);
  $id=(int)($input['id']??0);$status=(string)($input['review_status']??'');
  if($id<1||!in_array($status,['new','correct','incorrect','follow_up','approved','rejected','resolved'],true))bh_lcr_reply(422,['ok'=>false,'error'=>'Invalid review update.']);
+ if($status==='approved'){
+  $check=$db->prepare("SELECT finding_type FROM bh_listing_check_findings WHERE id=?");$check->execute([$id]);
+  if($check->fetchColumn()==='auto_research_suggestions')bh_lcr_reply(422,['ok'=>false,'error'=>'Use Apply selected fields to approve research changes.']);
+ }
  $stmt=$db->prepare('UPDATE bh_listing_check_findings SET review_status=?,reviewed_at=NOW() WHERE id=?');$stmt->execute([$status,$id]);
  if(!$stmt->rowCount()){$check=$db->prepare('SELECT id FROM bh_listing_check_findings WHERE id=?');$check->execute([$id]);if(!$check->fetchColumn())bh_lcr_reply(404,['ok'=>false,'error'=>'Finding not found.']);}
  bh_lcr_reply(200,['ok'=>true,'message'=>'Review status saved.']);

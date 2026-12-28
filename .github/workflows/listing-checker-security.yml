@@ -56,6 +56,10 @@ jobs:
             tests/listing-discovery-test.php \
             tests/listing-safe-fetch-test.php \
             tests/listing-research-evidence-test.php \
+            api/lib/listing-checker-cycle.php \
+            api/lib/listing-research-approval.php \
+            tests/listing-checker-cycle-test.php \
+            tests/listing-research-approval-test.php \
             tests/listing-research-ai-test.php
           do
             php -l "$file"
@@ -68,6 +72,10 @@ jobs:
         run: php tests/listing-research-evidence-test.php
       - name: Test AI evidence validation without external API calls
         run: php tests/listing-research-ai-test.php
+      - name: Test daily schedule and independent field research
+        run: php tests/listing-checker-cycle-test.php
+      - name: Test admin approval allowlist and non-overwrite rules
+        run: php tests/listing-research-approval-test.php
       - name: Test existing-installation research migration
         env:
           MYSQL_PWD: root

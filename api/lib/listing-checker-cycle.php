@@ -1,0 +1,58 @@
+<?php
+declare(strict_types=1);
+
+/** Settings are claimed under the worker's existing advisory lock. No new tables. */
+function bh_listing_worker_settings(PDO $db): array {
+    return $db->query('SELECT setting_key,setting_value FROM bh_listing_checker_settings')->fetchAll(PDO::FETCH_KEY_PAIR);
+}
+
+function bh_listing_daily_due(DateTimeImmutable $now, string $lastDay, string $preferred, bool $manual): bool {
+    return $manual || ($lastDay !== $now->format('Y-m-d') && $now->format('H:i') >= $preferred);
+}
+
+function bh_listing_save_setting(PDO $db, string $key, string $value): void {
+    $q = $db->prepare('INSERT INTO bh_listing_checker_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)');
+    $q->execute([$key, $value]);
+}
+
+/** Call only while holding the worker lock. Manual requests still respect disabled/pause/window/day. */
+function bh_listing_claim_day(PDO $db, string $worker, DateTimeImmutable $now): bool {
+    $settings = bh_listing_worker_settings($db);
+    if (($settings[$worker.'_enabled'] ?? '0') !== '1' || ($settings[$worker.'_paused'] ?? '0') === '1') return false;
+    $manual = ($settings[$worker.'_run_now'] ?? '0') === '1';
+    if (!bh_listing_daily_due($now, $settings[$worker.'_last_scheduled_day'] ?? '', $settings['preferred_start_time'] ?? '02:00', $manual)) return false;
+    // Claim even if later work fails: scheduled attempts are once per local calendar day.
+    bh_listing_save_setting($db, $worker.'_last_scheduled_day', $now->format('Y-m-d'));
+    return true;
+}
+
+function bh_listing_cursor(array $settings, string $worker): array {
+    $cursor = json_decode((string)($settings[$worker.'_cursor'] ?? ''), true);
+    return is_array($cursor) ? [(string)($cursor['title'] ?? ''), (int)($cursor['id'] ?? 0)] : ['', 0];
+}
+
+function bh_listing_checkpoint(PDO $db, string $worker, string $title, int $id): void {
+    bh_listing_save_setting($db, $worker.'_cursor', json_encode(['title'=>$title,'id'=>$id], JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
+}
+
+/** Only the proposed fields block further research, not the entire listing. */
+function bh_listing_research_blocked_fields(array $findings): array {
+    $blocked = [];
+    foreach ($findings as $finding) {
+        $candidate = json_decode((string)($finding['candidate_json'] ?? ''), true);
+        if (!is_array($candidate)) continue;
+        if ($finding['finding_type'] === 'auto_research_suggestions' && in_array($finding['review_status'], ['new','follow_up'], true)) {
+            $fields = array_keys((array)($candidate['suggested_fields'] ?? []));
+        } elseif ($finding['finding_type'] === 'auto_research_no_suggestions') {
+            // SQL has already restricted this to recent completed attempts.
+            $fields = (array)($candidate['missing_fields'] ?? []);
+        } else continue;
+        foreach ($fields as $field) if (is_string($field)) $blocked[$field] = true;
+    }
+    return array_keys($blocked);
+}
+
+/** NULL/blank means unknown; zero is a valid advertised price. */
+function bh_listing_price_known($value): bool {
+    return $value !== null && $value !== '' && is_numeric($value) && (float)$value >= 0;
+}
