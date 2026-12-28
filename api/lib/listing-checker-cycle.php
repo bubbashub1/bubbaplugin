@@ -23,6 +23,12 @@ function bh_listing_claim_day(PDO $db, string $worker, DateTimeImmutable $now): 
     if (($settings[$worker.'_enabled'] ?? '0') !== '1' || ($settings[$worker.'_paused'] ?? '0') === '1') return false;
     $manual = ($settings[$worker.'_run_now'] ?? '0') === '1';
     if (!bh_listing_daily_due($now, $settings[$worker.'_last_scheduled_day'] ?? '', $settings['preferred_start_time'] ?? '02:00', $manual)) return false;
+    // Consume the request before worker setup; later admin requests remain queued.
+    if ($manual) {
+        $q = $db->prepare("UPDATE bh_listing_checker_settings SET setting_value='0' WHERE setting_key=? AND setting_value='1'");
+        $q->execute([$worker.'_run_now']);
+        if ($q->rowCount() !== 1) return false;
+    }
     // Claim even if later work fails: scheduled attempts are once per local calendar day.
     bh_listing_save_setting($db, $worker.'_last_scheduled_day', $now->format('Y-m-d'));
     return true;
