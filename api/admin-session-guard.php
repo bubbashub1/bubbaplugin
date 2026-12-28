@@ -18,8 +18,8 @@ if (empty($_SESSION['bh_admin_authenticated'])) {
     exit;
 }
 $last = (int)($_SESSION['bh_admin_last_activity'] ?? 0);
-if ($last === 0 || time() - $last > 1800) {
-    $_SESSION = [];
+if ($last < 1 || $last > time() || time() - $last > 1800) {
+    unset($_SESSION['bh_admin_authenticated'], $_SESSION['bh_admin_username'], $_SESSION['bh_admin_last_activity'], $_SESSION['bh_admin_csrf'], $_SESSION['bh_live_baseline_csrf']);
     session_regenerate_id(true);
     http_response_code(401);
     echo json_encode(['ok'=>false,'error'=>'admin_session_expired']);
