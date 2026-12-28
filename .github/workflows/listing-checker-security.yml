@@ -83,6 +83,8 @@ jobs:
       - name: Test AI evidence validation without external API calls
         run: php tests/listing-research-ai-test.php
       - name: Test daily schedule and independent field research
+        env:
+          LISTING_CHECKER_TEST_MYSQL: "1"
         run: php tests/listing-checker-cycle-test.php
       - name: Test admin approval allowlist and non-overwrite rules
         run: php tests/listing-research-approval-test.php
