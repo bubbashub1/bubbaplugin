@@ -361,9 +361,11 @@ function bh_check_account_context(array $user, string $ctx): void {
 function bh_prepare_auth_session(): void {
     if (!empty($_SESSION['bh_auth_session_prepared'])) return;
     if (!empty($_SESSION['bh_user_id']) || !empty($_SESSION['bh_admin_authenticated'])) return;
-    if (session_regenerate_id(true)) {
-        $_SESSION['bh_auth_session_prepared'] = true;
+    if (!session_regenerate_id(true)) {
+        error_log('Authentication session rotation failed');
+        bh_auth_response(503, ['ok'=>false,'error'=>'session_unavailable','message'=>'Sign in is temporarily unavailable. Please try again.']);
     }
+    $_SESSION['bh_auth_session_prepared'] = true;
 }
 
 function bh_login_session(int $userId, string $ctx): void {
@@ -387,6 +389,10 @@ function bh_login_session(int $userId, string $ctx): void {
     // This ensures the next same-origin request can read the authenticated session
     // immediately, rather than depending on PHP's shutdown-time session write.
     $GLOBALS['bh_auth_session_write_close_ok'] = session_write_close();
+    if (!$GLOBALS['bh_auth_session_write_close_ok']) {
+        error_log('Authentication session persistence failed');
+        bh_auth_response(503, ['ok'=>false,'error'=>'session_unavailable','message'=>'Sign in is temporarily unavailable. Please try again.']);
+    }
 }
 
 function bh_ensure_social_table(PDO $db): void {
