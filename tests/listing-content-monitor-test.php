@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../api/lib/listing-content-monitor.php';
+require_once __DIR__.'/../api/lib/listing-review-filters.php';
 function content_check(bool $ok,string $message): void {if(!$ok)throw new RuntimeException($message);}
 function content_refused(callable $fn,string $message): void {$no=false;try{$fn();}catch(DomainException|InvalidArgumentException $e){$no=true;}content_check($no,$message);}
 $source='https://willow-music.example/contact';$time='2026-12-29T09:00:00Z';
@@ -16,6 +17,8 @@ content_check(($fields['price_from']['value']??null)==='5.00'&&str_contains($fie
 content_check(str_contains($fields['timetable']['evidence_quote']??'','booking essential'),'Timetable preserves qualifiers');
 content_check(isset($fields['instagram_url'],$fields['facebook_url']),'Explicit profile links extracted');
 content_check(bh_listing_content_observation('', $row,$source,$time)===[],'Unavailable/empty pages cannot create observations');
+content_check(bh_listing_content_observation($html(),array_replace($row,['status'=>'archived']),$source,$time)===[],'Archived activities must not create new observations');
+content_check(bh_listing_review_kind("changes' OR 1=1")==='all','Unknown category is not injected into SQL');
 content_check(bh_listing_content_observation($html(town:'Plymouth'),$row,$source,$time)===[],'Wrong locality fails identity match');
 content_check(bh_listing_content_observation($html(),$row,'https://another.example/contact',$time)===[],'Search results or other websites cannot suggest replacements');
 $thirdParty=$row;$thirdParty['website']='https://yell.com/willow';
@@ -68,5 +71,23 @@ if(getenv('LISTING_CHECKER_TEST_MYSQL')==='1'){
     content_check(bh_listing_content_record($db,$row,$source,$changed)===0,'Rejected and unchanged proposals are not repeated');
     content_check(bh_listing_content_record($db,$row,$source,[])===0&&$read()===$after,'Fetch failure/absence neither deletes data nor creates a change');
     content_check($find('timetable')>0&&$find('price_from')>0,'Manual-only evidence stays available for review');
+    // Website availability is a distinct non-closure signal; only repeated failures warn.
+    bh_listing_content_record($db,$row,$source,[],'unverified');
+    $availability=static fn(string $status):int=>(int)$db->query("SELECT COUNT(*) FROM bh_listing_check_findings WHERE finding_type='source_availability_warning' AND review_status=".$db->quote($status))->fetchColumn();
+    content_check($availability('new')===0,'One failed request is not enough to warn');
+    bh_listing_content_record($db,$row,$source,[],'unverified');
+    content_check($availability('new')===1,'Two failed requests create exactly one non-closure warning');
+    bh_listing_content_record($db,$row,$source,[],'unverified');
+    content_check($availability('new')===1&&$read()===$after,'Repeated failures do not duplicate or change directory');
+    $db->exec("INSERT INTO bh_listing_check_findings(check_type,activity_id,finding_type,review_status) VALUES ('health',101,'activity_running_status','new'),('health',101,'missing_email','new'),('research',101,'auto_research_suggestions','new'),('discovery',101,'manual_research_source','new'),('discovery',NULL,'discovery_candidate','new')");
+    $countKind=static function(string $kind) use($db):int{return (int)$db->query("SELECT COUNT(*) FROM bh_listing_check_findings f WHERE ".bh_listing_review_kind_where($kind)." AND f.review_status='new'")->fetchColumn();};
+    content_check($countKind('activity')===2&&$countKind('health')===1&&$countKind('research')===2&&$countKind('discovery')===1&&$countKind('changes')===2,'Queue categories show correct scoped counts without snapshots');
+    $visible=(int)$db->query('SELECT COUNT(*) FROM bh_listing_check_findings f WHERE '.bh_listing_review_kind_where('all'))->fetchColumn();
+    $all=(int)$db->query('SELECT COUNT(*) FROM bh_listing_check_findings')->fetchColumn();
+    content_check($visible===$all-1,'Internal snapshot excluded even from all-status review');
+    bh_listing_content_record($db,$row,$source,[],'fetched');
+    content_check($availability('new')===0&&$availability('resolved')===1,'Successful later fetch resolves availability warning only');
+    content_check($countKind('activity')===1&&$countKind('changes')===2,'Closure and manual content findings remain intact');
+    content_check($read()===$after,'Availability and content monitoring never write directory fields');
 }
 echo "Listing content observation, review and approved replacement tests passed\n";

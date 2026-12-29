@@ -59,7 +59,7 @@ function bh_listing_content_identity(array $page,array $row,string $source): boo
  * No fetches, no source control claims and no automatic deletion on absent information.
  */
 function bh_listing_content_observation(string $html,array $row,string $source,string $observedAt): array {
-    if($html===''||!class_exists('DOMDocument')||trim((string)($row['website']??''))!==$source||!bh_listing_content_source_allowed($source))return [];
+    if(in_array(strtolower((string)($row['status']??'')),['archived','closed','trash','deleted'],true)||$html===''||!class_exists('DOMDocument')||trim((string)($row['website']??''))!==$source||!bh_listing_content_source_allowed($source))return [];
     $page=bh_research_extract_page_evidence($html);
     if(!bh_listing_content_identity($page,$row,$source))return [];
     $values=[];
@@ -125,19 +125,27 @@ function bh_listing_content_candidates(array $activity,string $source,array $obs
 }
 
 /** Snapshot and review findings share the current table. One latest snapshot per exact source. */
-function bh_listing_content_record(PDO $db,array $scanned,string $source,array $observed): int {
-    if(!$observed)return 0;
+function bh_listing_content_record(PDO $db,array $scanned,string $source,array $observed,?string $fetchStatus=null): int {
+    if(!$observed&&$fetchStatus===null)return 0;
+    if(!bh_listing_content_source_allowed($source)||($fetchStatus!==null&&!in_array($fetchStatus,['fetched','unverified'],true))||($fetchStatus==='unverified'&&$observed))return 0;
     $aid=(int)$scanned['id'];$db->beginTransaction();
     try{
         bh_listing_require_transactional($db,['bh_activities','bh_listing_check_findings']);
         $q=$db->prepare('SELECT * FROM bh_activities WHERE id=? FOR UPDATE');$q->execute([$aid]);$activity=$q->fetch(PDO::FETCH_ASSOC);
-        if(!$activity||trim((string)($activity['website']??''))!==$source||(string)$activity['title']!==(string)$scanned['title']){$db->rollBack();return 0;}
+        if(!$activity||in_array(strtolower((string)($activity['status']??'')),['archived','closed','trash','deleted'],true)||trim((string)($activity['website']??''))!==$source||(string)$activity['title']!==(string)$scanned['title']){$db->rollBack();return 0;}
         foreach(['town','region','postcode'] as $f)if(array_key_exists($f,$scanned)&&array_key_exists($f,$activity)&&(string)$scanned[$f]!== (string)$activity[$f]){$db->rollBack();return 0;}
         $q=$db->prepare("SELECT id,candidate_json,review_status FROM bh_listing_check_findings WHERE check_type='health' AND activity_id=? AND finding_type='source_content_observation' AND BINARY source_url=BINARY ? ORDER BY id DESC LIMIT 1 FOR UPDATE");$q->execute([$aid,$source]);$snapshot=$q->fetch(PDO::FETCH_ASSOC);
         $prior=$snapshot?json_decode((string)$snapshot['candidate_json'],true,512,JSON_THROW_ON_ERROR):[];
         $previous=($prior['source_url']??null)===$source?(array)($prior['fields']??[]):[];
         // Repeated checks refresh only extracted fields. Unknown fields do not erase their last known observation.
-        $next=['schema_version'=>1,'source_url'=>$source,'fields'=>array_replace($previous,$observed)];
+        $next=($prior['source_url']??null)===$source?$prior:[];
+        $next['schema_version']=1;$next['source_url']=$source;$next['fields']=array_replace($previous,$observed);
+        $attemptAt=gmdate('c');
+        if($fetchStatus!==null){
+            $next['last_attempt_at']=$attemptAt;$next['last_fetch_status']=$fetchStatus;
+            $next['consecutive_unverified']=$fetchStatus==='unverified'?min(1000000,(int)($next['consecutive_unverified']??0)+1):0;
+            if($fetchStatus==='fetched')$next['last_successful_fetch_at']=$attemptAt;
+        }
         $changes=bh_listing_content_candidates($activity,$source,$observed,$previous);
         $q=$db->prepare("SELECT id,candidate_json,review_status FROM bh_listing_check_findings WHERE check_type='health' AND activity_id=? AND finding_type='source_content_change' AND BINARY source_url=BINARY ? ORDER BY id DESC FOR UPDATE");$q->execute([$aid,$source]);$latest=[];$pending=[];
         foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){$c=json_decode((string)$row['candidate_json'],true,512,JSON_THROW_ON_ERROR);if(($c['source_url']??null)!==$source||!is_string($c['field']??null))continue;$field=$c['field'];$row['candidate']=$c;$latest[$field]??=$row;if(in_array($row['review_status'],['new','follow_up'],true))$pending[$field][]=$row;}
@@ -158,6 +166,15 @@ function bh_listing_content_record(PDO $db,array $scanned,string $source,array $
             }
             if($candidate&&!$match){$insert->execute([$aid,$json($candidate),'source_content_change',$source,'new']);$created++;}
         }
+        // Availability is a different, non-closure signal. Two unsuccessful checks merit a warning,
+        // but never a field deletion or a closed-listing decision. A successful fetch clears only pending warnings.
+        if($fetchStatus!==null){
+            $q=$db->prepare("SELECT id,candidate_json FROM bh_listing_check_findings WHERE check_type='health' AND activity_id=? AND finding_type='source_availability_warning' AND BINARY source_url=BINARY ? AND review_status IN('new','follow_up') FOR UPDATE");$q->execute([$aid,$source]);$warnings=$q->fetchAll(PDO::FETCH_ASSOC);
+            if($fetchStatus==='unverified'&&$next['consecutive_unverified']===2&&!$warnings){
+                $warning=['assessment'=>'source_unavailable_to_checker','activity_title'=>$activity['title'],'source_url'=>$source,'observed_at'=>$attemptAt,'evidence_note'=>'Two consecutive checks could not obtain a safe successful HTTPS response. This could be temporary, bot restrictions, network failure or an inaccessible address. It is not evidence of closure or changed content. Check the link manually.'];
+                $insert->execute([$aid,$json($warning),'source_availability_warning',$source,'new']);
+            }elseif($fetchStatus==='fetched')foreach($warnings as $warning){$w=json_decode((string)$warning['candidate_json'],true,512,JSON_THROW_ON_ERROR);$w['resolution_note']='A later request obtained a successful response; no conclusion about listing content or running status.';$resolve->execute([$json($w),$warning['id']]);}
+        }
         if($snapshot&&($prior['source_url']??null)===$source){$q=$db->prepare('UPDATE bh_listing_check_findings SET candidate_json=?,checked_at=NOW() WHERE id=?');$q->execute([$json($next),$snapshot['id']]);}
         else $insert->execute([$aid,$json($next),'source_content_observation',$source,'resolved']);
         $db->commit();return $created;
@@ -168,6 +185,7 @@ function bh_listing_content_record(PDO $db,array $scanned,string $source,array $
 function bh_listing_content_approval_plan(array $activity,array $candidate): array {
     $field=$candidate['field']??null;
     if(!is_string($field)||!in_array($field,bh_listing_content_apply_fields(),true)||($candidate['manual_only']??true)!==false||($candidate['kind']??null)!=='source_content_change')throw new InvalidArgumentException('This field requires manual review in Activity Manager.');
+    if(in_array(strtolower((string)($activity['status']??'')),['archived','closed','trash','deleted'],true))throw new DomainException('This listing is archived; manage it manually.');
     if(!array_key_exists($field,$activity)||!is_string($candidate['current_value']??null)||trim($candidate['current_value'])===''||(string)$activity[$field]!==$candidate['current_value']||trim((string)($activity['website']??''))!==($candidate['source_url']??null)||(string)($activity['title']??'')!==($candidate['activity_title']??null))throw new DomainException('Listing value, name or source changed. Recheck the listing before approval.');
     if(empty($candidate['evidence_quote'])||!bh_listing_content_source_allowed($candidate['source_url']))throw new DomainException('Source evidence is unavailable.');
     $value=bh_listing_approval_value($field,$candidate['proposed_value']??null);

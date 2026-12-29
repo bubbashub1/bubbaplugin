@@ -9,7 +9,7 @@ header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; bas
 require_once __DIR__.'/admin-session-guard.php';
 function bh_lcr_reply(int $status,array $data): never { http_response_code($status); echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE); exit; }
 try {
- require_once __DIR__.'/db.php'; require_once __DIR__.'/lib/listing-research-approval.php'; require_once __DIR__.'/lib/listing-research-targets.php'; require_once __DIR__.'/lib/listing-discovery-identity.php'; require_once __DIR__.'/lib/listing-content-monitor.php'; $db=bh_mysql();
+ require_once __DIR__.'/db.php'; require_once __DIR__.'/lib/listing-research-approval.php'; require_once __DIR__.'/lib/listing-research-targets.php'; require_once __DIR__.'/lib/listing-discovery-identity.php'; require_once __DIR__.'/lib/listing-content-monitor.php'; require_once __DIR__.'/lib/listing-review-filters.php'; $db=bh_mysql();
  foreach(['bh_listing_check_findings','bh_activities'] as $table){$q=$db->query('SHOW TABLES LIKE '.$db->quote($table));if(!$q->fetchColumn())bh_lcr_reply(503,['ok'=>false,'error'=>'Listing Checker database migration is required.']);}
  $_SESSION['bh_listing_review_csrf']??=bin2hex(random_bytes(32));
  $method=$_SERVER['REQUEST_METHOD']??'GET';
@@ -17,7 +17,8 @@ try {
   $status=(string)($_GET['status']??'new');$allowed=['all','new','follow_up','approved','rejected','correct','incorrect','resolved'];
   if(!in_array($status,$allowed,true))$status='new';
   $limit=max(1,min(100,(int)($_GET['limit']??50)));$offset=max(0,min(100000,(int)($_GET['offset']??0)));
-  $where=" WHERE f.finding_type<>'source_content_observation'".($status==='all'?'':' AND f.review_status=?');
+  $kind=bh_listing_review_kind((string)($_GET['kind']??'all'));$kindWhere=bh_listing_review_kind_where($kind);
+  $where=' WHERE '.$kindWhere.($status==='all'?'':' AND f.review_status=?');
   $cols=$db->query('SHOW COLUMNS FROM bh_activities')->fetchAll(PDO::FETCH_COLUMN);
   $tables=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
   $venueCols=in_array('bh_venues',$tables,true)?$db->query('SHOW COLUMNS FROM bh_venues')->fetchAll(PDO::FETCH_COLUMN):[];
@@ -69,13 +70,13 @@ try {
    }
    unset($row['candidate_json']);
   }unset($row);
-  $counts=[];foreach($db->query("SELECT review_status,COUNT(*) AS total FROM bh_listing_check_findings WHERE finding_type<>'source_content_observation' GROUP BY review_status")->fetchAll(PDO::FETCH_ASSOC) as $r)$counts[$r['review_status']]=(int)$r['total'];
+  $counts=[];foreach($db->query("SELECT f.review_status,COUNT(*) AS total FROM bh_listing_check_findings f WHERE ".$kindWhere." GROUP BY f.review_status")->fetchAll(PDO::FETCH_ASSOC) as $r)$counts[$r['review_status']]=(int)$r['total'];
   $organisers=[];
   if(in_array('bh_organisers',$tables,true)){
    $orgCols=$db->query('SHOW COLUMNS FROM bh_organisers')->fetchAll(PDO::FETCH_COLUMN);
    if(in_array('id',$orgCols,true)&&in_array('organisation_name',$orgCols,true))$organisers=$db->query('SELECT id,organisation_name FROM bh_organisers ORDER BY organisation_name,id LIMIT 1000')->fetchAll(PDO::FETCH_ASSOC);
   }
-  bh_lcr_reply(200,['ok'=>true,'csrf'=>$_SESSION['bh_listing_review_csrf'],'items'=>$rows,'organisers'=>$organisers,'counts'=>$counts,'limit'=>$limit,'offset'=>$offset]);
+  bh_lcr_reply(200,['ok'=>true,'csrf'=>$_SESSION['bh_listing_review_csrf'],'items'=>$rows,'organisers'=>$organisers,'counts'=>$counts,'kind'=>$kind,'limit'=>$limit,'offset'=>$offset]);
  }
  if($method!=='POST')bh_lcr_reply(405,['ok'=>false,'error'=>'Method not allowed']);
   $origin=(string)($_SERVER['HTTP_ORIGIN']??'');$host=(string)($_SERVER['HTTP_HOST']??'');

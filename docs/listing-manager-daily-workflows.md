@@ -171,3 +171,9 @@ The existing daily Activity Monitor now uses the successful fetch of the **activ
 - The existing running/closure evidence is independent: failed content extraction does not resolve closure findings, and content candidates are not generated from pages explicitly indicating possible closure. The monitor's existing enable/pause/window controls apply; workers remain unscheduled and disabled until staging verification.
 
 The new CI fixture exercises identity, ambiguity, evidence preservation, first vs later observations, deduplication and supersession, private snapshots, failed/empty source behavior, explicit approval, stale data conflicts and one-column-only replacement on disposable MySQL. Actual source availability and administrator browser acceptance still require staging testing.
+
+#### Availability and queue navigation
+
+The saved-site observation also records the latest successful/unsuccessful safe-fetch attempt and consecutive unverified count. Two consecutive unsuccessful checks create one `source_availability_warning`, never a closure or deletion finding. Successful later fetches resolve only pending availability warnings; extracted fields and closure findings remain unchanged. Archived/closed activities cannot receive new content-change observations or replacements. No previous historical scan tables are removed or altered.
+
+The existing review queue now has separately scoped Health, Missing-information research, Website changes, Discoveries and Activity/website-availability views. Counts and pagination are scoped server-side. Internal source observations are not shown even under All findings. The Activities and Listings admin pages link directly into the same Listing Manager. The older multi-worker monitor architecture and full per-page snapshot history are intentionally not added; its source branch is retained for recovery.

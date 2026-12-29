@@ -73,6 +73,7 @@ jobs:
             api/listing-checker-monitor-cron.php \
             api/lib/listing-activity-evidence.php \
             api/lib/listing-content-monitor.php \
+            api/lib/listing-review-filters.php \
             tests/listing-content-monitor-test.php \
             tests/listing-activity-evidence-test.php \
             api/lib/listing-checker-cycle.php \
@@ -225,6 +226,7 @@ jobs:
           grep -q "apply_content_change" api/admin-listing-review.php
           grep -q "data-content-confirm" admin/admin-listing-review.html
           grep -q "source_content_observation" api/admin-listing-review.php
+          grep -q "source_content_observation" api/lib/listing-review-filters.php
           ! grep -q "UPDATE bh_activities" api/listing-checker-monitor-cron.php
           ! grep -q "DELETE FROM bh_activities" api/listing-checker-monitor-cron.php
           grep -q "GET_LOCK" api/listing-checker-health-cron.php
