@@ -51,6 +51,9 @@ jobs:
             api/db.php \
             api/admin-listing-schema-diagnostic.php \
             api/lib/listing-directory-schema.php \
+            api/lib/public-activity-layout.php \
+            api/activities.php \
+            tests/public-activities-layout-test.php \
             api/lib/listing-directory-write.php \
             api/lib/listing-research-targets.php \
             tests/listing-directory-write-test.php \
@@ -118,6 +121,13 @@ jobs:
           mysql -h 127.0.0.1 -P 3306 -u root -e "CREATE DATABASE listing_checker_content_test"
           mysql -h 127.0.0.1 -P 3306 -u root listing_checker_content_test < database/listing-checker-schema.sql
           php tests/listing-content-monitor-test.php
+      - name: Test public activities API across legacy and modern directory relationships
+        env:
+          LISTING_CHECKER_TEST_MYSQL: "1"
+          MYSQL_PWD: root
+        run: |
+          mysql -h 127.0.0.1 -P 3306 -u root -e "CREATE DATABASE listing_checker_public_test"
+          php tests/public-activities-layout-test.php
       - name: Test existing directory relationships on disposable MySQL
         env:
           LISTING_CHECKER_TEST_MYSQL: "1"
