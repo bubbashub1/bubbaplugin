@@ -87,3 +87,31 @@ function bh_listing_research_blocked_fields(array $findings): array {
 function bh_listing_price_known($value): bool {
     return $value !== null && $value !== '' && is_numeric($value) && (float)$value >= 0;
 }
+
+/** Prefer a populated activity field, but retain an existing linked value when blank. */
+function bh_listing_first_nonblank(array $row, array $keys): string {
+    foreach ($keys as $key) {
+        $value = trim((string)($row[$key] ?? ''));
+        if ($value !== '') return $value;
+    }
+    return '';
+}
+
+/** Format warning only: do not assert that a telephone number is in service. */
+function bh_listing_telephone_valid(string $value): bool {
+    if (!preg_match('/^\+?[0-9() .-]{7,25}$/D', $value)) return false;
+    $digits = preg_replace('/[^0-9]/', '', $value);
+    return strlen($digits) >= 7 && strlen($digits) <= 15;
+}
+
+/** NULL is not assessable with the installed schema. True means a missing field. */
+function bh_listing_price_missing(array $row): ?bool {
+    if ((int)($row['is_free'] ?? 0) === 1) return false;
+    if (!array_key_exists('price_from',$row) && !array_key_exists('priced_session_count',$row)) return null;
+    return !bh_listing_price_known($row['price_from'] ?? null) && (int)($row['priced_session_count'] ?? 0) === 0;
+}
+
+function bh_listing_timetable_missing(array $row): ?bool {
+    if (!array_key_exists('current_session_count',$row) && !array_key_exists('current_schedule_count',$row)) return null;
+    return (int)($row['current_session_count'] ?? 0) + (int)($row['current_schedule_count'] ?? 0) === 0;
+}

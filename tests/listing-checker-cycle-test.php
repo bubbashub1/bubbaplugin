@@ -22,6 +22,18 @@ check(bh_listing_research_blocked_fields($findings)===['description','contact_em
 check(bh_listing_price_known('0.00'),'Free is a known price');
 check(!bh_listing_price_known(null)&&!bh_listing_price_known(''),'Unknown prices are missing');
 check(bh_listing_cursor(['health_cursor'=>'{"title":"A Group","id":9}'],'health')===['A Group',9],'Cursor resumes at exact listing');
+check(bh_listing_first_nonblank(['town'=>'  ','venue_town'=>'Exeter'],['town','venue_town'])==='Exeter','Blank direct fields must not hide linked venue values');
+foreach (['01234 567890','+44 (0)1234 567890','07890-123456'] as $phone) check(bh_listing_telephone_valid($phone),'Telephone format should be accepted');
+foreach (['.......','123456','abc1234567','++447890123456','1234567890123456'] as $phone) check(!bh_listing_telephone_valid($phone),'Malformed phone must be flagged');
+check(bh_listing_price_missing(['price_from'=>'0.00'])===false,'Free zero price is not missing');
+check(bh_listing_price_missing(['price_from'=>null,'is_free'=>1])===false,'Explicitly free listing is not missing a price');
+check(bh_listing_price_missing(['price_from'=>null,'priced_session_count'=>1])===false,'Current priced session satisfies price');
+check(bh_listing_price_missing(['price_from'=>null])===true,'Supported blank price is missing');
+check(bh_listing_price_missing([])===null,'Unsupported price should not count against completeness');
+check(bh_listing_timetable_missing(['current_schedule_count'=>1,'current_session_count'=>0])===false,'Activity-owned modern schedule satisfies timetable');
+check(bh_listing_timetable_missing(['current_session_count'=>1])===false,'Direct legacy session satisfies timetable');
+check(bh_listing_timetable_missing(['current_schedule_count'=>0])===true,'Missing supported timetable must be flagged');
+check(bh_listing_timetable_missing([])===null,'Unsupported timetable must not count against completeness');
 // Run against a temporary table on the disposable CI database only.
 if (getenv('LISTING_CHECKER_TEST_MYSQL') === '1') {
     $db = new PDO('mysql:host=127.0.0.1;port=3306;dbname=listing_checker_test', 'root', 'root', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);

@@ -143,3 +143,7 @@ restore and discovery draft review; the worker checks archive decisions made
 during its run before inserting a result. Its run summary reports
 archived_suppressed separately from existing-directory and overall duplicate
 counts. No network requests are made by the offline identity/approval tests.
+
+### Listing Health review consistency
+
+The live read-only health overview and the scheduled health worker use the same price and activity-specific timetable rules. Free/zero prices count as present; unsupported schema fields are not marked missing. A linked venue address can satisfy location; malformed phone formats trigger review warnings. `remaining_first_check` (also the legacy `remaining` key) counts existing queued activities that have never had a successful scheduled inspection, not listings due for a subsequent daily check. The overview retains its 5,000-record safety limit and makes partial coverage explicit when exceeded. A–Z and 50-row UI paging apply within the loaded overview; the daily worker is not limited to those 5,000 rows.

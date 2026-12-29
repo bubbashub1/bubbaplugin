@@ -60,16 +60,19 @@ try{
   'contact_phone'=>['activity'=>'contact_phone','organiser'=>'phone'],
   'town'=>['activity'=>'town','venue'=>'town'],
   'region'=>['activity'=>'region','venue'=>'region'],
-  'postcode'=>['activity'=>'postcode','venue'=>'postcode']
+  'postcode'=>['activity'=>'postcode','venue'=>'postcode'],
+  'address'=>['activity'=>'address','venue'=>'address']
  ];
  foreach($fallbacks as $alias=>$sources){
   $parts=[];
-  if(isset($sources['activity'])&&in_array($sources['activity'],$cols,true))$parts[]="NULLIF(a.`".$sources['activity']."`,'')";
-  if(isset($sources['organiser'])&&$hasOrg&&in_array($sources['organiser'],$orgCols,true))$parts[]="NULLIF(o.`".$sources['organiser']."`,'')";
-  if(isset($sources['venue'])&&in_array('id',$venueCols,true)&&($hasVenueLink||$hasDirectVenue)&&in_array($sources['venue'],$venueCols,true)){
+  if(isset($sources['activity'])&&in_array($sources['activity'],$cols,true))$parts[]="NULLIF(TRIM(a.`".$sources['activity']."`),'')";
+  if(isset($sources['organiser'])&&$hasOrg&&in_array($sources['organiser'],$orgCols,true))$parts[]="NULLIF(TRIM(o.`".$sources['organiser']."`),'')";
+  if(isset($sources['venue'])&&in_array('id',$venueCols,true)&&($hasVenueLink||$hasDirectVenue)&&(in_array($sources['venue'],$venueCols,true)||($alias==='address'&&in_array('address_line_1',$venueCols,true)))){
+   $column=$sources['venue'];
+   $venueValue=$alias==='address'&&in_array('address_line_1',$venueCols,true)?(in_array('address',$venueCols,true)?"COALESCE(NULLIF(TRIM(v.address),''),NULLIF(TRIM(v.address_line_1),''))":"NULLIF(TRIM(v.address_line_1),'')"):"NULLIF(TRIM(v.`".$column."`),'')";
    $venueParts=[];
-   if($hasVenueLink){$sort=in_array('is_primary',$linkCols,true)?'av.is_primary DESC,av.venue_id':'av.venue_id';$venueParts[]="(SELECT v.`".$sources['venue']."` FROM bh_activity_venues av INNER JOIN bh_venues v ON v.id=av.venue_id WHERE av.activity_id=a.id ORDER BY ".$sort." LIMIT 1)";}
-   if($hasDirectVenue)$venueParts[]="(SELECT v.`".$sources['venue']."` FROM bh_venues v WHERE v.activity_id=a.id ORDER BY v.id LIMIT 1)";
+   if($hasVenueLink){$sort=in_array('is_primary',$linkCols,true)?'av.is_primary DESC,av.venue_id':'av.venue_id';$venueParts[]="(SELECT ".$venueValue." FROM bh_activity_venues av INNER JOIN bh_venues v ON v.id=av.venue_id WHERE av.activity_id=a.id ORDER BY ".$sort." LIMIT 1)";}
+   if($hasDirectVenue)$venueParts[]="(SELECT ".$venueValue." FROM bh_venues v WHERE v.activity_id=a.id ORDER BY v.id LIMIT 1)";
    if($venueParts)$parts[]='NULLIF(COALESCE('.implode(',',$venueParts)."),'')";
   }
   if($parts)$select[]='COALESCE('.implode(',',$parts).') AS `'.$alias.'`';
@@ -103,27 +106,31 @@ try{
    $read->execute([$aid]);$row=$read->fetch(PDO::FETCH_ASSOC);
    if(!$row){$markSkipped->execute(['Activity no longer exists',$qid]);$skipped++;continue;}
    $detectedTypes=[];
-   $checks=['description'=>['description','short_description'],'website'=>['website'],'booking_link'=>['booking_url'],'email'=>['contact_email'],'telephone'=>['contact_phone'],'facebook'=>['facebook_url'],'instagram'=>['instagram_url'],'age_range'=>['age_range'],'category'=>['category'],'location'=>['town'],'postcode'=>['postcode'],'image'=>['image_path']];
+   $checks=['description'=>['description','short_description'],'website'=>['website'],'booking_link'=>['booking_url'],'email'=>['contact_email'],'telephone'=>['contact_phone'],'facebook'=>['facebook_url'],'instagram'=>['instagram_url'],'age_range'=>['age_range'],'category'=>['category'],'location'=>['town','address'],'postcode'=>['postcode'],'image'=>['image_path']];
    $fallbackSupport=[
     'website'=>in_array('website',$cols,true)||($hasOrg&&in_array('website',$orgCols,true)),
     'email'=>in_array('contact_email',$cols,true)||($hasOrg&&in_array('email',$orgCols,true)),
     'telephone'=>in_array('contact_phone',$cols,true)||($hasOrg&&in_array('phone',$orgCols,true)),
-    'location'=>in_array('town',$cols,true)||(in_array('town',$venueCols,true)&&($hasVenueLink||$hasDirectVenue)),
+    'location'=>in_array('town',$cols,true)||in_array('address',$cols,true)||(($hasVenueLink||$hasDirectVenue)&&array_intersect(['town','address','address_line_1'],$venueCols)),
     'postcode'=>in_array('postcode',$cols,true)||(in_array('postcode',$venueCols,true)&&($hasVenueLink||$hasDirectVenue))
    ];
    foreach($checks as $type=>$keys){
     // Assess fallback fields only when the real organiser/venue source is available.
-    $availableKeys=isset($fallbackSupport[$type])?($fallbackSupport[$type]?[$keys[0]]:[]):array_values(array_filter($keys,static fn($key)=>in_array($key,$cols,true)));
+    $availableKeys=isset($fallbackSupport[$type])?($fallbackSupport[$type]?($type==='location'?array_values(array_filter($keys,static fn($key)=>array_key_exists($key,$row))):[$keys[0]]):[]):array_values(array_filter($keys,static fn($key)=>in_array($key,$cols,true)));
     if(!$availableKeys)continue;
     $present=false;foreach($availableKeys as $key)if(trim((string)($row[$key]??''))!=='')$present=true;
     if(!$present)$record($aid,'missing_'.$type,['field'=>$type,'checked_columns'=>$availableKeys]);
    }
-   foreach(['website','booking_url','facebook_url','instagram_url'] as $key){if(!in_array($key,$cols,true))continue;$v=trim((string)($row[$key]??''));if($v!==''&&!filter_var($v,FILTER_VALIDATE_URL))$record($aid,'invalid_url',['field'=>$key,'value'=>$v]);}
-   if(in_array('contact_email',$cols,true)){$email=trim((string)($row['contact_email']??''));if($email!==''&&!filter_var($email,FILTER_VALIDATE_EMAIL))$record($aid,'invalid_email',['field'=>'contact_email']);}
-   if(in_array('postcode',$cols,true)){$postcode=trim((string)($row['postcode']??''));if($postcode!==''&&!preg_match('/^[A-Z]{1,2}[0-9][A-Z0-9]?\\s*[0-9][A-Z]{2}$/i',$postcode))$record($aid,'invalid_postcode',['field'=>'postcode','value'=>$postcode]);}
+   $invalidUrls=[];
+   foreach(['website','booking_url','facebook_url','instagram_url'] as $key){if(!array_key_exists($key,$row))continue;$v=trim((string)($row[$key]??''));if($v!==''&&!filter_var($v,FILTER_VALIDATE_URL))$invalidUrls[$key]=$v;}
+   if($invalidUrls)$record($aid,'invalid_url',['fields'=>$invalidUrls]);
+   if(array_key_exists('contact_email',$row)){$email=trim((string)($row['contact_email']??''));if($email!==''&&!filter_var($email,FILTER_VALIDATE_EMAIL))$record($aid,'invalid_email',['field'=>'contact_email']);}
+   $phone=trim((string)($row['contact_phone']??''));
+   if($phone!==''&&!bh_listing_telephone_valid($phone))$record($aid,'invalid_telephone',['field'=>'contact_phone']);
+   if(array_key_exists('postcode',$row)){$postcode=trim((string)($row['postcode']??''));if($postcode!==''&&!preg_match('/^[A-Z]{1,2}[0-9][A-Z0-9]?\\s*[0-9][A-Z]{2}$/i',$postcode))$record($aid,'invalid_postcode',['field'=>'postcode','value'=>$postcode]);}
    foreach(['start_date','end_date','next_session_date'] as $key){if(!in_array($key,$cols,true))continue;$v=trim((string)($row[$key]??''));if($v!==''&&strtotime($v)!==false&&strtotime($v)<strtotime('today')){$record($aid,'past_session_date',['field'=>$key,'value'=>$v]);break;}}
-   if((array_key_exists('price_from',$row)||array_key_exists('priced_session_count',$row))&&(int)($row['is_free']??0)!==1&&!bh_listing_price_known($row['price_from']??null)&&(int)($row['priced_session_count']??0)===0)$record($aid,'missing_price',['field'=>'price_from','note'=>'No price recorded on the activity or current sessions. Free activities may use zero.']);
-   if((array_key_exists('current_session_count',$row)||array_key_exists('current_schedule_count',$row))&&((int)($row['current_session_count']??0)+(int)($row['current_schedule_count']??0))===0)$record($aid,'missing_timetable',['field'=>'timetable','note'=>'No current recurring session or active schedule recorded.']);
+   if(bh_listing_price_missing($row)===true)$record($aid,'missing_price',['field'=>'price_from','note'=>'No price recorded on the activity or current sessions. Free activities may use zero.']);
+   if(bh_listing_timetable_missing($row)===true)$record($aid,'missing_timetable',['field'=>'timetable','note'=>'No current recurring session or active schedule recorded.']);
    $activeSchedules=(int)($row['active_schedule_count']??0);$openEndedSchedules=(int)($row['schedule_open_ended_count']??0);$lastScheduleDate=trim((string)($row['schedule_end_date']??''));
    if($activeSchedules>0&&$openEndedSchedules===0&&$lastScheduleDate!==''&&strtotime($lastScheduleDate)!==false&&strtotime($lastScheduleDate)<strtotime('today'))$record($aid,'expired_active_schedules',['active_schedule_count'=>$activeSchedules,'latest_end_date'=>$lastScheduleDate]);
    $updated=trim((string)($row['updated_at']??''));if($updated!==''&&strtotime($updated)!==false&&strtotime($updated)<strtotime('-'.$staleAfterDays.' days'))$record($aid,'stale_listing',['field'=>'updated_at','value'=>$updated,'stale_after_days'=>$staleAfterDays]);
@@ -145,16 +152,16 @@ try{
    }
    // Resolve only outstanding checker findings that this successful pass no longer detects.
    // Preserve every explicit admin decision (approved/rejected/correct/incorrect).
-   $knownTypes=['missing_description','missing_website','missing_booking_link','missing_email','missing_telephone','missing_facebook','missing_instagram','missing_age_range','missing_category','missing_location','missing_postcode','missing_image','invalid_url','invalid_email','invalid_postcode','past_session_date','stale_listing','possible_duplicate','expired_active_schedules'];
-   if(array_key_exists('price_from',$row)||array_key_exists('priced_session_count',$row))$knownTypes[]='missing_price';
-   if(array_key_exists('current_session_count',$row)||array_key_exists('current_schedule_count',$row))$knownTypes[]='missing_timetable';
+   $knownTypes=['missing_description','missing_website','missing_booking_link','missing_email','missing_telephone','missing_facebook','missing_instagram','missing_age_range','missing_category','missing_location','missing_postcode','missing_image','invalid_url','invalid_email','invalid_telephone','invalid_postcode','past_session_date','stale_listing','possible_duplicate','expired_active_schedules'];
+   if(bh_listing_price_missing($row)!==null)$knownTypes[]='missing_price';
+   if(bh_listing_timetable_missing($row)!==null)$knownTypes[]='missing_timetable';
    $resolve=$db->prepare("UPDATE bh_listing_check_findings SET review_status='resolved',reviewed_at=NOW() WHERE check_type='health' AND activity_id=? AND review_status IN('new','follow_up') AND finding_type=?");
    foreach($knownTypes as $knownType){if(!isset($detectedTypes[$knownType]))$resolve->execute([$aid,$knownType]);}
    $markDone->execute([$qid]);$done++;
   }catch(Throwable $e){$errors++;$markFailed->execute([substr($e->getMessage(),0,900),$qid]);}
  }
- $remaining=(int)$db->query("SELECT COUNT(*) FROM bh_listing_check_queue WHERE check_type='health' AND status IN('pending','failed')")->fetchColumn();
- $summary=json_encode(['processed'=>$done,'skipped'=>$skipped,'errors'=>$errors,'remaining'=>$remaining,'next_check_hours'=>$interval]);
+ $remaining=(int)$db->query("SELECT COUNT(*) FROM bh_listing_check_queue q INNER JOIN bh_activities a ON a.id=q.target_id WHERE q.check_type='health' AND q.status IN('pending','failed') AND q.last_checked_at IS NULL")->fetchColumn();
+ $summary=json_encode(['processed'=>$done,'skipped'=>$skipped,'errors'=>$errors,'remaining'=>$remaining,'remaining_first_check'=>$remaining,'next_check_hours'=>$interval]);
  $finish=$db->prepare("UPDATE bh_listing_check_runs SET status='completed',finished_at=NOW(),processed_count=?,error_count=?,summary_json=? WHERE id=?");$finish->execute([$done,$errors,$summary,$runId]);echo $summary."
 ";
 }catch(Throwable $e){if($runId){$s=$db->prepare("UPDATE bh_listing_check_runs SET status='failed',finished_at=NOW(),summary_json=? WHERE id=?");$s->execute([json_encode(['error'=>$e->getMessage()]),$runId]);}error_log('Listing checker: '.$e->getMessage());fwrite(STDERR,"Worker failed; see PHP error log
