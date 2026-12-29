@@ -904,16 +904,28 @@ let classicEditorInitialised=false;
 const initClassicEditor=()=>{
  if(!richEditor||!descriptionField||classicEditorInitialised)return;
  classicEditorInitialised=true;
+ const showEditorFallback=()=>{
+  richEditor.hidden=false;
+  richEditor.style.display='';
+  richEditor.rows=10;
+  if(!descriptionSection.querySelector('.bh-editor-warning')){
+   const warning=document.createElement('p');
+   warning.className='bh-editor-warning';
+   warning.setAttribute('role','status');
+   warning.textContent='The visual editor could not load. You can still edit the description below.';
+   descriptionSection.prepend(warning);
+  }
+ };
  if(window.tinymce&&typeof window.tinymce.init==='function'){
-  window.tinymce.init({target:richEditor,license_key:'gpl',menubar:false,branding:false,promotion:false,plugins:'lists link',toolbar:'undo redo | blocks | bold italic underline | bullist numlist | blockquote | link unlink | removeformat',block_formats:'Paragraph=p; Heading 2=h2; Heading 3=h3; Heading 4=h4; Quote=blockquote',height:280,resize:true,statusbar:true,convert_urls:false,relative_urls:false,remove_script_host:false,valid_elements:'p,br,strong/b,em/i,u,h2,h3,h4,blockquote,ul,ol,li,a[href|title]',setup(editor){
+  try { Promise.resolve(window.tinymce.init({target:richEditor,license_key:'gpl',menubar:false,branding:false,promotion:false,plugins:'lists link',toolbar:'undo redo | blocks | bold italic underline | bullist numlist | blockquote | link unlink | removeformat',block_formats:'Paragraph=p; Heading 2=h2; Heading 3=h3; Heading 4=h4; Quote=blockquote',height:280,resize:true,statusbar:true,convert_urls:false,relative_urls:false,remove_script_host:false,valid_elements:'p,br,strong/b,em/i,u,h2,h3,h4,blockquote,ul,ol,li,a[href|title]',setup(editor){
    const syncDescription=()=>{descriptionField.value=cleanDescription(editor.getContent());};
    editor.on('init',()=>{editor.setContent(cleanDescription(descriptionField.value||''));syncDescription();});
    editor.on('input change undo redo keyup',syncDescription);
    editor.on('paste',()=>setTimeout(syncDescription,0));
-  }});
+  }})).then(editors=>{if(!editors?.length)showEditorFallback();}).catch(showEditorFallback); } catch(error) { showEditorFallback(); }
   descriptionField.addEventListener('input',()=>{const editor=window.tinymce?.get('adminDescriptionEditor');if(editor&&editor.getContent()!==descriptionField.value)editor.setContent(cleanDescription(descriptionField.value||''));});
  }else{
-  richEditor.insertAdjacentHTML('afterend','<p class="bh-editor-warning" role="status">The visual editor could not load. You can still enter a plain-text description below.</p>');
+  showEditorFallback();
  }
 };
 const identity=document.getElementById('adminListingIdentity');

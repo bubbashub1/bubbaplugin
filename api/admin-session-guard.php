@@ -10,7 +10,13 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
     session_name('BUBBAHUB_ADMINSESSID');
     $secure = !empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off';
     session_set_cookie_params(['lifetime'=>0,'path'=>'/','secure'=>$secure,'httponly'=>true,'samesite'=>'Lax']);
-    session_start();
+    if (!session_start()) {
+        http_response_code(503);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+        echo json_encode(['ok'=>false,'error'=>'admin_session_unavailable']);
+        exit;
+    }
 }
 if (empty($_SESSION['bh_admin_authenticated'])) {
     http_response_code(401);
@@ -18,8 +24,8 @@ if (empty($_SESSION['bh_admin_authenticated'])) {
     exit;
 }
 $last = (int)($_SESSION['bh_admin_last_activity'] ?? 0);
-if ($last === 0 || time() - $last > 1800) {
-    $_SESSION = [];
+if ($last < 1 || $last > time() || time() - $last > 1800) {
+    unset($_SESSION['bh_admin_authenticated'], $_SESSION['bh_admin_username'], $_SESSION['bh_admin_last_activity'], $_SESSION['bh_admin_csrf'], $_SESSION['bh_live_baseline_csrf'], $_SESSION['bh_listing_checker_csrf'], $_SESSION['bh_listing_review_csrf'], $_SESSION['bh_listing_checker_one_csrf']);
     session_regenerate_id(true);
     http_response_code(401);
     echo json_encode(['ok'=>false,'error'=>'admin_session_expired']);

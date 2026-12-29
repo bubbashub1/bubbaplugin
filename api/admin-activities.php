@@ -316,5 +316,5 @@ try{require __DIR__.'/db.php';$db=bh_mysql();
   }
   $db->commit();bh_admin_response(200,['ok'=>true,'id'=>$id,'action'=>$action,'sessions_saved'=>$savedSessionCount]);
  }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
-}catch(Throwable $e){bh_admin_response(500,['ok'=>false,'error_type'=>get_class($e),'error'=>$e->getMessage()]);}
+}catch(Throwable $e){error_log('Admin activities: '.get_class($e).' '.$e->getMessage());bh_admin_response(500,['ok'=>false,'error'=>'The listing operation could not be completed. Please try again or contact support.']);}
 ?>

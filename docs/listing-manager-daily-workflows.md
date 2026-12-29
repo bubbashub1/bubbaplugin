@@ -1,7 +1,7 @@
 # Listing Manager daily workflow
 
 This is a code-only feature-branch change. It does not install tables, enable a
-worker, add server cron jobs or change database connection configuration.
+worker, add server cron jobs or change deployed database credentials.
 
 ## Four independent workers
 
@@ -46,7 +46,7 @@ been independently verified and approved.
    without explicit approval.
 
 The current standalone API uses the existing bh_mysql() connection helper;
-no connection or credentials are changed here.
+no deployed credentials or hosting configuration are changed here.
 
 ## Current directory database verification
 
@@ -64,8 +64,8 @@ The health checker follows the public directory's activity-owned
 `bh_activity_schedules` and direct-venue legacy `bh_sessions` relationships.
 A shared venue does not automatically confer ownership of its sessions.
 Existing modern schedules take precedence over legacy rows for that venue.
-Explicitly free listings are not missing a price. No source table or database
-connection is changed by this update.
+Explicitly free listings are not missing a price. No source table or live database
+connection is changed by this code-only update.
 
 If metadata is missing or incompatible, report the precise gap; do not infer
 that a replacement database or table is needed. Request authorised read-only
@@ -151,3 +151,11 @@ The live read-only health overview and the scheduled health worker use the same 
 ### Individual saved-listing health check
 
 The activity editor now has a Listing Health & Checks panel with a queue button, last successful check and saved findings. Requests use one existing settings row (`health_manual_target_id`) and the same `bh_listing_checker_health` lock as the CLI worker. A second different target cannot replace a queued request. An individual request runs only its chosen activity, independently of the daily batch cursor and run-now flag. It is not a web research request and does not modify directory rows. It still respects enabled/paused status and permitted days/time windows; unlike older #1123 it does not bypass the safety switch. It waits until the next eligible invocation of the existing server worker. No new schema or cron is required. Before staging activation, verify admin expiry, persistent settings, the actual scheduler and one-listing isolation on the staging database.
+
+### Staging integration and private database configuration
+
+The release candidate includes the staging authentication/session and Classic Editor fixes previously reviewed in #1130. The staging connector requires the private sibling `database-config-staging_html.php` configuration (including a staging host request with a port or trailing dot); it refuses shared deployment, public-root credentials and WordPress fallbacks. A valid private file can still be misconfigured to point to production. Verify the actual staging database identity and compare web/CLI fingerprints to production before deploying, preparing tables or activating workers. The isolation regression only tests synthetic configuration failures; it does not establish the hosting environment's actual database target.
+
+### Hosting cron checklist (supersedes the separate research-only setup guide)
+
+After staging isolation and database compatibility have been verified, check the actual eWebAll scheduled jobs and PHP CLI executable. Use the Staging Listing Checker settings page's four commands with the verified `staging_html` path. A four-hour interval with staggered minutes allows queued requests to be picked up while the daily claim prevents repeat scheduled batches. Do not copy commands into `public_html` or activate them before staging approval. Initially enable only the worker under test, set a small batch and request budget, queue an explicit check, wait for the next eligible invocation, confirm the run/evidence in the review queue and pause again. Automatic research suggestions remain separate from explicit approval; an individual health check is local data validation only.

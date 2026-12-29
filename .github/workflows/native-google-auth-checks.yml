@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - 'api/auth.php'
+      - 'admin-auth.php'
+      - 'api/admin-session-guard.php'
+      - 'api/db.php'
       - 'api/turnstile-config.php'
       - 'api/turnstile-settings.php'
       - 'api/admin-leader-actions.php'
@@ -16,6 +19,9 @@ on:
     branches: [main]
     paths:
       - 'api/auth.php'
+      - 'admin-auth.php'
+      - 'api/admin-session-guard.php'
+      - 'api/db.php'
       - 'assets/js/auth-page.js'
       - 'auth.html'
       - '.github/workflows/native-google-auth-checks.yml'
@@ -40,6 +46,9 @@ jobs:
       - name: Check native authentication PHP syntax
         run: |
           php -l api/auth.php
+          php -l admin-auth.php
+          php -l api/admin-session-guard.php
+          php -l api/db.php
           php -l api/turnstile-config.php
           php -l api/turnstile-settings.php
           php -l api/admin-leader-actions.php
