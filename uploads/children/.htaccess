@@ -1,0 +1,2 @@
+# Child avatars must never be served as static files.
+Require all denied
