@@ -8,7 +8,8 @@ if(!bh_admin_same_origin($_SERVER))out(403,['ok'=>false,'error'=>'origin_forbidd
 if(!bh_admin_json_request($_SERVER))out(415,['ok'=>false,'error'=>'json_required']);
 
 $body=json_decode(file_get_contents('php://input'),true);if(!is_array($body))out(422,['ok'=>false,'error'=>'invalid_body']);
-if(!bh_admin_valid_csrf($_SESSION['bh_admin_csrf']??null,$body['csrf']??null))out(403,['ok'=>false,'error'=>'invalid_csrf']);
+$expected=$_SESSION['bh_admin_csrf']??null;$provided=$body['csrf']??null;
+if(!is_string($expected)||!is_string($provided)||$expected===''||$provided===''||!hash_equals($expected,$provided))out(403,['ok'=>false,'error'=>'invalid_csrf']);
 $id=(int)($body['id']??0);$action=(string)($body['action']??'');
 if($id<1||!in_array($action,['edit','deactivate','restore','promote','revoke_promotion','permanent_delete'],true))out(422,['ok'=>false,'error'=>'invalid_action']);
 try{
