@@ -5,7 +5,7 @@ header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 
 require_once __DIR__.'/db.php';
-session_start();
+require_once __DIR__.'/user-session-policy.php'; bh_customer_session_guard();
 
 function bh_faq_json(int $status, array $data): never {
     http_response_code($status);
