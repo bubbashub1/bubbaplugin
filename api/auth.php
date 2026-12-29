@@ -48,6 +48,7 @@ function bh_auth_response(int $status, array $data): void {
 }
 
 require_once __DIR__.'/turnstile-settings.php';
+require_once __DIR__.'/account-recovery.php';
 
 /** Verify email/password registrations with Cloudflare Turnstile when configured. */
 function bh_turnstile_registration_verify(array $body): void {
@@ -1190,22 +1191,20 @@ try {
         if ($email === '') bh_auth_response(200, ['ok' => true, 'message' => $generic]);
         bh_rate_limit($db, "forgot-email:$email", 3, 3600);
 
-        bh_ensure_reset_table($db);
+        try {
+            bh_ensure_reset_table($db);
+            $issued = bh_reset_issue($db, $email);
+        } catch (Throwable $e) {
+            // Do not reveal whether the requested account exists or log identifiers.
+            error_log('Bubba Hub password reset issuance unavailable');
+            bh_auth_response(200, ['ok'=>true,'message'=>$generic]);
+        }
 
-        $stmt = $db->prepare("SELECT id,status FROM bh_users WHERE email=? LIMIT 1");
-        $stmt->execute([$email]);
-        $user = $stmt->fetch();
-
-        if ($user && ($user['status'] ?? '') === 'active') {
-            $rawToken = bin2hex(random_bytes(32));
-            $hash = hash('sha256', $rawToken);
-
-            $db->prepare("UPDATE bh_password_resets SET used_at=NOW() WHERE user_id=? AND used_at IS NULL")->execute([(int)$user['id']]);
-            // Expiry is computed by MySQL so it always agrees with the NOW() used when the token is redeemed.
-            $db->prepare("INSERT INTO bh_password_resets (user_id,token_hash,expires_at) VALUES (?,?,DATE_ADD(NOW(), INTERVAL 1 HOUR))")->execute([(int)$user['id'],$hash]);
-
+        if ($issued !== null) {
+            $email = $issued['email'];
             $base = rtrim((string)(($config['app']['base_url'] ?? '') ?: (getenv('BUBBAHUB_BASE_URL') ?: 'https://bubbahub.co.uk')), '/');
-            $resetUrl = $base . '/reset-password.html?token=' . rawurlencode($rawToken);
+            // Fragment is not transmitted as part of the initial page request.
+            $resetUrl = $base . '/reset-password.html#token=' . rawurlencode($issued['token']);
             $apiKey = (string)(($config['resend']['api_key'] ?? '') ?: (getenv('RESEND_API_KEY') ?: ''));
             $from = (string)(($config['resend']['from'] ?? '') ?: (getenv('RESEND_FROM') ?: 'Bubba Hub <noreply@bubbahub.co.uk>'));
             $html = '<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#144400"><h1 style="color:#416651">Reset your Bubba Hub password</h1><p>We received a request to reset your Bubba Hub password.</p><p><a href="' . htmlspecialchars($resetUrl, ENT_QUOTES, 'UTF-8') . '" style="display:inline-block;padding:12px 18px;background:#416651;color:#fff;text-decoration:none;border-radius:10px">Reset my password</a></p><p>This link expires in 1 hour and can only be used once.</p><p>If you did not request this, you can safely ignore this email.</p></div>';
@@ -1234,7 +1233,7 @@ try {
                     }
                 }
             } catch (Throwable $e) {
-                error_log('Bubba Hub reset email error: ' . $e->getMessage());
+                error_log('Bubba Hub reset email delivery failed');
             }
         }
 
@@ -1245,33 +1244,28 @@ try {
     if ($action === 'reset_password') {
         bh_rate_limit($db, "reset-ip:$ip", 10, 3600);
 
-        $token = trim((string)($body['token'] ?? ''));
-        $password = (string)($body['password'] ?? '');
-        $confirm = (string)($body['confirm_password'] ?? '');
-
-        if ($token === '' || strlen($token) > 128) {
-            bh_auth_response(422, ['ok'=>false,'error'=>'invalid_reset_request','message'=>'This password reset link is not valid.']);
+        $token = bh_reset_parse_token($body['token'] ?? null);
+        $password = $body['password'] ?? null;
+        $confirm = $body['confirm_password'] ?? null;
+        if ($token === null || !is_string($password) || !is_string($confirm)) {
+            bh_auth_response(422, ['ok'=>false,'error'=>'invalid_reset_request','message'=>'This password reset link is not valid. Please request a fresh link.']);
         }
         bh_validate_new_password($password, $confirm);
-        bh_ensure_reset_table($db);
-
-        $hash = hash('sha256', $token);
         try {
-            $db->beginTransaction();
-            $stmt = $db->prepare("SELECT id,user_id FROM bh_password_resets WHERE token_hash=? AND used_at IS NULL AND expires_at > NOW() LIMIT 1 FOR UPDATE");
-            $stmt->execute([$hash]);
-            $reset = $stmt->fetch();
-            if (!$reset) {
-                $db->rollBack();
-                bh_auth_response(400, ['ok'=>false,'error'=>'reset_token_invalid','message'=>'This password reset link has expired or has already been used.']);
-            }
-            // Burn the token and every other outstanding token for the user atomically.
-            $db->prepare("UPDATE bh_password_resets SET used_at=NOW() WHERE user_id=? AND used_at IS NULL")->execute([(int)$reset['user_id']]);
-            $db->prepare("UPDATE bh_users SET password_hash=? WHERE id=? AND status='active'")->execute([password_hash($password, PASSWORD_DEFAULT), (int)$reset['user_id']]);
-            $db->commit();
+            bh_ensure_reset_table($db);
+            $resetUserId = bh_reset_redeem($db, $token, password_hash($password, PASSWORD_DEFAULT));
         } catch (Throwable $e) {
-            if ($db->inTransaction()) $db->rollBack();
-            throw $e;
+            error_log('Bubba Hub password reset redemption unavailable');
+            bh_auth_response(503,['ok'=>false,'error'=>'reset_unavailable','message'=>'Password reset is temporarily unavailable. Please try again.']);
+        }
+        if ($resetUserId === null) {
+            bh_auth_response(400,['ok'=>false,'error'=>'reset_token_invalid','message'=>'This password reset link is invalid, expired or has already been used.']);
+        }
+        // Sign out this browser if it was signed in as the changed account.
+        // Other browsers require a separate cross-endpoint session revocation policy.
+        if (session_name() === 'BUBBAHUBSESSID' && (int)($_SESSION['bh_user_id'] ?? 0) === $resetUserId) {
+            $_SESSION = [];
+            session_regenerate_id(true);
         }
 
         bh_auth_response(200, ['ok' => true, 'message' => 'Your password has been updated.']);
