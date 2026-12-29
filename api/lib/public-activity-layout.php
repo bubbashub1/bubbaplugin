@@ -27,7 +27,7 @@ function bh_public_activity_layout(PDO $db): array {
     $venueJoin=$refs?'LEFT JOIN ('.implode(' UNION ',$refs).') vr ON vr.activity_id=a.id LEFT JOIN '.$normalized.' v ON v.id=vr.venue_id':'LEFT JOIN '.$normalized.' v ON 1=0';
     $dayParts=[];$dayParams=[];
     if($modern){$dayParts[]='EXISTS (SELECT 1 FROM bh_activity_schedules sm INNER JOIN bh_venues vm ON vm.id=sm.venue_id WHERE sm.activity_id=a.id AND sm.day_of_week=:day_modern)';$dayParams[]=':day_modern';}
-    $legacyGuard=$scheduleLink?' AND NOT EXISTS (SELECT 1 FROM bh_activity_schedules sm WHERE sm.activity_id=vl.activity_id AND sm.venue_id=sl.venue_id)':'';
+    $legacyGuard=$modern?' AND NOT EXISTS (SELECT 1 FROM bh_activity_schedules sm WHERE sm.activity_id=vl.activity_id AND sm.venue_id=sl.venue_id)':'';
     if($legacy){$dayParts[]='EXISTS (SELECT 1 FROM bh_sessions sl INNER JOIN bh_venues vl ON vl.id=sl.venue_id WHERE vl.activity_id=a.id AND sl.day_of_week=:day_legacy'.$legacyGuard.')';$dayParams[]=':day_legacy';}
     return ['venue_join'=>$venueJoin,'modern'=>$modern,'legacy'=>$legacy,'modern_columns'=>$modernCols,'legacy_columns'=>$legacyCols,'legacy_guard'=>$legacyGuard,'day_where'=>$dayParts?'('.implode(' OR ',$dayParts).')':'1=0','day_params'=>$dayParams];
 }

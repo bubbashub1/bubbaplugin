@@ -29,6 +29,10 @@ try{
     public_check($legacy[1]['venues'][0]['id']===10&&count($legacy[1]['sessions'])===1&&$legacy[1]['sessions'][0]['id']===21,'Legacy-only direct venue session is returned without modern schedule table');
     public_check($legacy[1]['sessions'][0]['class_name']===''&&$legacy[1]['sessions'][0]['duration_minutes']===60,'Optional legacy class name and duration handled');
     public_check(array_keys($get(['day'=>2]))===[1],'Legacy day filter uses directly owned session');
+    $db->exec('CREATE TABLE bh_activity_schedules(id BIGINT PRIMARY KEY,activity_id BIGINT,venue_id BIGINT) ENGINE=InnoDB');
+    $db->exec('INSERT INTO bh_activity_schedules VALUES(30,1,10)');
+    $partial=$get();public_check(array_column($partial[1]['sessions'],'id')===[21]&&array_keys($get(['day'=>2]))===[1],'Partially installed schedule layout cannot suppress working legacy timetable');
+    $db->exec('DROP TABLE bh_activity_schedules');
     $db->exec('CREATE TABLE bh_activity_schedules(id BIGINT PRIMARY KEY,activity_id BIGINT,venue_id BIGINT,day_of_week INT,start_time TIME,end_time TIME) ENGINE=InnoDB');
     $db->exec("INSERT INTO bh_activity_schedules VALUES(31,1,10,3,'09:00:00','10:00:00'),(32,2,10,4,'14:00:00','15:00:00')");
     $db->exec('CREATE TABLE bh_activity_venues(activity_id BIGINT,venue_id BIGINT,PRIMARY KEY(activity_id,venue_id)) ENGINE=InnoDB');
