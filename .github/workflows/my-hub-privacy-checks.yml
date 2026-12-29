@@ -1,0 +1,35 @@
+name: My Hub privacy checks
+
+on:
+  pull_request:
+    paths:
+      - 'api/my-hub.php'
+      - 'api/child-avatar-storage.php'
+      - 'tests/child-avatar-storage-test.php'
+      - '.htaccess'
+      - 'uploads/children/.htaccess'
+      - '.github/workflows/my-hub-privacy-checks.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  child-avatar-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check syntax and run synthetic storage tests
+        run: |
+          php -v
+          php -l api/my-hub.php
+          php -l api/child-avatar-storage.php
+          php -l tests/child-avatar-storage-test.php
+          php tests/child-avatar-storage-test.php
+      - name: Check static access guards
+        run: |
+          grep -Fq 'RewriteRule ^uploads/children(?:/|$) - [F,NC,L]' .htaccess
+          grep -Fxq 'Require all denied' uploads/children/.htaccess
