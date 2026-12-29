@@ -24,6 +24,11 @@
 <header class="site-header"><a class="brand" href="/index.html"><img class="brand-logo" src="/images/logos/mainlogo-20260924-221429-7e305d.jpg" alt="Bubba Hub"></a><nav class="main-nav"><a href="/directory.html">Find activities</a><a href="/my-hub.html">My Hub</a><a href="/leader.html">Class Leaders</a><a href="/admin/">Admin</a></nav><a class="button button-soft" href="/account.html">My account</a></header>
 <main class="bh-settings">
 <p><a href="/admin/admin-activities.html">← Back to Activities & Listings</a></p>
+<section class="bh-panel">
+<h2>Discovery and missing-information research</h2>
+<p class="bh-muted">The current Listing Checker has its own controls for Health, Discovery and Missing-information Research. This older Listing Monitor page does not control those workers.</p>
+<p><a class="button button-primary" href="/admin/admin-listing-checker-settings.html">Open Listing Checker Settings</a></p>
+</section>
 <div class="bh-settings-head"><div><span class="eyebrow">Admin · Directory quality</span><h1>Listing Monitor settings</h1><p class="bh-muted">Choose which information is required for a listing to count as complete.</p></div><button class="button button-soft" type="button" data-admin-logout>Sign out</button></div>
 <div id="settingsStatus" class="bh-status" role="status">Loading settings…</div>
 <section class="bh-panel">
@@ -35,14 +40,14 @@
 <p class="bh-muted">Optional fields preset: Facebook and Instagram. You can change these selections at any time.</p>
 </section>
 <section class="bh-panel">
-<h2>Monitoring workers</h2>
-<p class="bh-muted">These switches control whether the server-side workers are allowed to process listings. They do not create or change a server cron schedule. Keep them off until staging checks are complete.</p>
+<h2>Legacy monitor flags</h2>
+<p class="bh-muted">These older settings are separate from the current Listing Checker. Use the Listing Checker Settings page above to enable, pause or queue the current Health, Discovery and Research workers. Do not use these legacy flags as a substitute.</p>
 <div class="bh-fields">
-<label class="bh-field"><input type="checkbox" id="websiteMonitorEnabled"><span><strong>Check saved website details</strong><small>Check website availability and compare extracted contact details, descriptions and booking links with the previous saved snapshot. A first check establishes a baseline.</small></span></label>
-<label class="bh-field"><input type="checkbox" id="listingResearchEnabled"><span><strong>Search the web for missing contact details</strong><small>Search for missing telephone, email, website, Facebook, Instagram and booking links. Search results are suggestions with source evidence, not confirmed facts.</small></span></label>
+<label class="bh-field"><input type="checkbox" id="websiteMonitorEnabled"><span><strong>Legacy website-monitor flag</strong><small>Check website availability and compare extracted contact details, descriptions and booking links with the previous saved snapshot. A first check establishes a baseline.</small></span></label>
+<label class="bh-field"><input type="checkbox" id="listingResearchEnabled"><span><strong>Legacy research flag</strong><small>Search for missing telephone, email, website, Facebook, Instagram and booking links. Search results are suggestions with source evidence, not confirmed facts.</small></span></label>
 </div>
 <div class="bh-setting-actions"><button class="button button-primary" id="saveMonitorControls" type="button" disabled>Save monitor controls</button></div>
-<p class="bh-muted">Neither worker changes a public listing. Every suggestion still needs your review and explicit approval. Research and website checks remain off by default.</p>
+<p class="bh-muted">These legacy flags do not enable the current Listing Checker workers. Current research suggestions remain review-only and never update public listings automatically.</p>
 </section>
 <section class="bh-panel">
 <h2>Monitor safety</h2>

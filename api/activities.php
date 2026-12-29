@@ -6,7 +6,9 @@ header('Cache-Control: no-store');
 
 try {
     require __DIR__ . '/db.php';
+    require_once __DIR__ . '/lib/public-activity-layout.php';
     $db = bh_mysql();
+    $layout=bh_public_activity_layout($db);
     $page = max(1, (int)($_GET['page'] ?? 1));
     $perPage = (int)($_GET['per_page'] ?? 12);
     $perPage = max(1, min(200, $perPage));
@@ -160,25 +162,10 @@ try {
     }
 
     if ($day !== null && $day >= 1 && $day <= 7) {
-        $where[] = "EXISTS (
-            SELECT 1
-            FROM bh_activity_schedules s2
-            JOIN bh_venues v2 ON v2.id = s2.venue_id
-            WHERE s2.activity_id = a.id
-              AND s2.day_of_week = :day
-        )";
-        $params[':day'] = $day;
+        $where[]=$layout['day_where'];
+        foreach($layout['day_params'] as $parameter)$params[$parameter]=$day;
     }
-
-    // Older installations may not have the optional activity/venue junction table.
-    // Fall back to venues referenced by sessions without changing the database.
-    $hasActivityVenues = (bool)$db->query("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='bh_activity_venues'")->fetchColumn();
-    $directVenueLink = (bool)$db->query("SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='bh_venues' AND COLUMN_NAME='activity_id'")->fetchColumn();
-    $venueJoin = $directVenueLink
-        ? "LEFT JOIN bh_venues v ON v.activity_id = a.id"
-        : ($hasActivityVenues
-            ? "LEFT JOIN bh_activity_venues av ON av.activity_id = a.id LEFT JOIN bh_venues v ON v.id = av.venue_id"
-            : "LEFT JOIN bh_venues v ON v.id = (SELECT s3.venue_id FROM bh_sessions s3 INNER JOIN bh_venues v3 ON v3.id=s3.venue_id WHERE v3.activity_id = a.id AND s3.venue_id IS NOT NULL ORDER BY s3.id LIMIT 1)");
+    $venueJoin=$layout['venue_join'];
 
     // Contact columns are optional on older installations; expose only fields that exist.
     $contactColumns = ['website', 'facebook_url', 'instagram_url', 'contact_email', 'contact_phone'];
@@ -300,25 +287,9 @@ try {
         $ids = array_keys($activities);
         $placeholders = implode(',', array_fill(0, count($ids), '?'));
 
-        $sessionSql = "
-            SELECT
-                s.id,
-                s.activity_id,
-                s.venue_id,
-                s.day_of_week,
-                s.start_time,
-                s.end_time,
-                TIMESTAMPDIFF(MINUTE, s.start_time, s.end_time) AS duration_minutes,
-                NULL AS price,
-                s.term_time_only,
-                NULL AS frequency,
-                s.start_date,
-                s.end_date
-            FROM bh_activity_schedules s
-            INNER JOIN bh_venues v ON v.id = s.venue_id
-            WHERE s.activity_id IN ($placeholders)
-            ORDER BY s.day_of_week ASC, s.start_time ASC
-        ";
+    }
+    if ($activities && $layout['modern']) {
+        $sessionSql=bh_public_activity_session_sql($layout,true,$placeholders);
 
         $sessionStmt = $db->prepare($sessionSql);
         $sessionStmt->execute($ids);
@@ -329,6 +300,7 @@ try {
 
             $activities[$activityId]['sessions'][] = [
                 'id' => (int)$session['id'],
+                'class_name' => $session['class_name'] ?: '',
                 'venue_id' => (int)$session['venue_id'],
                 'day_of_week' => (int)$session['day_of_week'],
                 'start_time' => $session['start_time'],
@@ -346,21 +318,14 @@ try {
     // Legacy listing wizard saves timetable rows in bh_sessions (venue-owned).
     // Only fall back when a venue explicitly belongs to one activity; never
     // expose all sessions at a shared venue or override activity schedules.
-    if ($directVenueLink && $activities) {
+    if ($layout['legacy'] && $activities) {
         $scheduledVenueKeys = [];
         foreach ($activities as $scheduledActivityId => $scheduledActivity) {
             foreach ($scheduledActivity['sessions'] as $scheduledSession) {
                 $scheduledVenueKeys[$scheduledActivityId . ':' . (int)$scheduledSession['venue_id']] = true;
             }
         }
-        $legacySql = "SELECT s.id, v.activity_id, s.venue_id, s.class_name,
-                            s.day_of_week, s.start_time, s.end_time,
-                            s.duration_minutes, s.price, s.term_time_only,
-                            s.frequency, s.start_date, s.end_date
-                     FROM bh_sessions s
-                     INNER JOIN bh_venues v ON v.id = s.venue_id
-                     WHERE v.activity_id IN ($placeholders)
-                     ORDER BY s.id ASC";
+        $legacySql=bh_public_activity_session_sql($layout,false,$placeholders);
         $legacyStmt = $db->prepare($legacySql);
         $legacyStmt->execute($ids);
         foreach ($legacyStmt->fetchAll() as $session) {

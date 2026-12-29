@@ -21,14 +21,20 @@ foreach(['curl','SimpleXML'] as $extension) {
 
 try {
     require_once __DIR__.'/db.php';
+    require_once __DIR__.'/lib/listing-directory-schema.php';
     if(!function_exists('bh_mysql')) throw new RuntimeException('Database connector bh_mysql() is unavailable');
     $db=bh_mysql();
     if(!$db instanceof PDO) throw new RuntimeException('Database connector did not return PDO');
     $db->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);
-    $database=(string)$db->query('SELECT DATABASE()')->fetchColumn();
+    $connection=bh_listing_directory_connection($db);
+    $database=$connection['database'];
     $version=(string)$db->query('SELECT VERSION()')->fetchColumn();
     $add('Database connection',$database!==''?'pass':'fail',$database!==''?'Connected to '.$database:'No database selected');
     $add('Database version','pass',$version);
+    $add('Database connection fingerprint','pass',$connection['connection_fingerprint'].' (compare with admin schema diagnostic)');
+    $report=bh_listing_directory_schema($db);
+    $readiness=bh_listing_directory_readiness($report);
+    $add('Directory relationship and checker schema compatibility',$readiness['schema_compatible']?'pass':'fail',$readiness['schema_compatible']?'Required directory and checker relationships are present':implode('; ',$readiness['issues']));
 
     $tables=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
     $tableSet=array_fill_keys($tables,true);

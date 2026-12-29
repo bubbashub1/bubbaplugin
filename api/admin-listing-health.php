@@ -6,18 +6,14 @@ header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
 header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
-ini_set('session.use_strict_mode','1');
-ini_set('session.use_only_cookies','1');
-$secure=!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off';
-session_set_cookie_params(['lifetime'=>0,'path'=>'/','secure'=>$secure,'httponly'=>true,'samesite'=>'Lax']);
-session_name('BUBBAHUB_ADMINSESSID');
-session_start();
+require_once __DIR__.'/admin-session-guard.php';
 function bh_health_reply(int $status,array $data): never { http_response_code($status); echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE); exit; }
-if(empty($_SESSION['bh_admin_authenticated'])) bh_health_reply(401,['ok'=>false,'error'=>'Admin login required.']);
 $_SESSION['bh_listing_review_csrf']??=bin2hex(random_bytes(32));
 if(($_SERVER['REQUEST_METHOD']??'GET')!=='GET') bh_health_reply(405,['ok'=>false,'error'=>'GET only. This first release is read-only.']);
 try {
  require_once __DIR__.'/db.php';
+ require_once __DIR__.'/lib/listing-directory-schema.php';
+ require_once __DIR__.'/lib/listing-checker-cycle.php';
  $db=bh_mysql();
  $columns=static function(PDO $db,string $table): array {
   if(!preg_match('/^[a-z_]+$/',$table)) return [];
@@ -27,6 +23,7 @@ try {
  $organiserCols=$columns($db,'bh_organisers');
  $venueCols=$columns($db,'bh_venues');
  $scheduleCols=$columns($db,'bh_activity_schedules');
+ $sessionCols=$columns($db,'bh_sessions');
  if(!$activityCols) bh_health_reply(503,['ok'=>false,'error'=>'Activity listing table is unavailable.']);
  $pick=static function(array $available,string $column,string $alias,string $tableAlias='a'): string {
   return in_array($column,$available,true) ? $tableAlias.'.`'.$column.'` AS `'.$alias.'`' : "NULL AS `".$alias."`";
@@ -59,25 +56,15 @@ try {
    $select[]='COALESCE('.implode(',',$parts).') AS `venue_'.$alias.'`';
   }
  }
- // Schedule records live in their own table; expose a compact, read-only summary when supported.
- $hasSchedules=in_array('activity_id',$scheduleCols,true)&&in_array('id',$scheduleCols,true);
- if($hasSchedules){
-  $scheduleActiveFilter=in_array('active',$scheduleCols,true)?' AND s.active=1':'';
-  $select[]='(SELECT COUNT(*) FROM bh_activity_schedules s WHERE s.activity_id=a.id) AS schedule_count';
-  if(in_array('active',$scheduleCols,true)){
-   $select[]='(SELECT COUNT(*) FROM bh_activity_schedules s WHERE s.activity_id=a.id AND s.active=1) AS active_schedule_count';
-  }
-  if(in_array('start_date',$scheduleCols,true)){
-   $select[]='(SELECT MIN(s.start_date) FROM bh_activity_schedules s WHERE s.activity_id=a.id'.$scheduleActiveFilter.') AS schedule_start_date';
-  }
-  if(in_array('end_date',$scheduleCols,true)){
-   $select[]='(SELECT MAX(s.end_date) FROM bh_activity_schedules s WHERE s.activity_id=a.id'.$scheduleActiveFilter.') AS schedule_end_date';
-   $select[]='(SELECT COUNT(*) FROM bh_activity_schedules s WHERE s.activity_id=a.id'.$scheduleActiveFilter.' AND s.end_date IS NULL) AS schedule_open_ended_count';
-  }
- }
+ // Use the same activity-owned schedules and direct-venue sessions as the worker.
+ foreach(['price_from','is_free','address'] as $column) if(in_array($column,$activityCols,true)) $select[]='a.`'.$column.'`';
+ $select=array_merge($select,bh_listing_schedule_projection($scheduleCols,$sessionCols,$venueCols));
  $order=in_array('title',$activityCols,true)?'a.title':'a.id';
- $sql='SELECT '.implode(',',$select).' FROM bh_activities a'.$join.' ORDER BY '.$order.' LIMIT 5000';
+ $sql='SELECT '.implode(',',$select).' FROM bh_activities a'.$join.' ORDER BY '.$order.',a.id LIMIT 5001';
  $rows=$db->query($sql)->fetchAll(PDO::FETCH_ASSOC);
+ $truncated=count($rows)>5000;
+ if($truncated) array_pop($rows);
+ $directoryTotal=(int)$db->query('SELECT COUNT(*) FROM bh_activities')->fetchColumn();
  $fieldMap=[
   'Description'=>['description','short_description'],
   'Website'=>['activity_website','organiser_website'],
@@ -88,13 +75,13 @@ try {
   'Instagram'=>['instagram_url'],
   'Age range'=>['age_range'],
   'Category'=>['category'],
-  'Location'=>['town','venue_town','venue_address'],
+  'Location'=>['town','address','venue_town','venue_address'],
   'Postcode'=>['postcode','venue_postcode'],
   'Image'=>['image_path']
  ];
  // A health dimension is assessed only when at least one real source column supports it.
  $availableAliases=[];
- $activityAliasColumns=['description'=>'description','short_description'=>'short_description','activity_website'=>'website','booking_url'=>'booking_url','contact_email'=>'contact_email','activity_phone'=>'contact_phone','facebook_url'=>'facebook_url','instagram_url'=>'instagram_url','town'=>'town','region'=>'region','postcode'=>'postcode','image_path'=>'image_path','age_range'=>'age_range','category'=>'category'];
+ $activityAliasColumns=['description'=>'description','short_description'=>'short_description','activity_website'=>'website','booking_url'=>'booking_url','contact_email'=>'contact_email','activity_phone'=>'contact_phone','facebook_url'=>'facebook_url','instagram_url'=>'instagram_url','town'=>'town','address'=>'address','region'=>'region','postcode'=>'postcode','image_path'=>'image_path','age_range'=>'age_range','category'=>'category'];
  foreach($activityAliasColumns as $alias=>$column) if(in_array($column,$activityCols,true)) $availableAliases[]=$alias;
  if($join!=='') foreach(['organisation_name','email','phone','website'] as $field) if(in_array($field,$organiserCols,true)) $availableAliases[]='organiser_'.$field;
  if(in_array('id',$venueCols,true)&&($hasVenueLink||$hasDirectVenue)){
@@ -109,12 +96,18 @@ try {
  }
  $has=static function(array $row,array $keys): bool { foreach($keys as $key) if(trim((string)($row[$key]??''))!=='') return true; return false; };
  $missingCounts=array_fill_keys(array_keys($fieldMap),0);
+ foreach(['Price','Timetable'] as $label) $missingCounts[$label]=0;
  foreach($rows as &$row){
   $missing=[];
   foreach($fieldMap as $label=>$keys) if(!$has($row,$keys)){ $missing[]=$label; $missingCounts[$label]++; }
+  $assessable=count($fieldMap);
+  foreach(['Price'=>bh_listing_price_missing($row),'Timetable'=>bh_listing_timetable_missing($row)] as $label=>$absent){
+   if($absent===null)continue;
+   $assessable++; if($absent){$missing[]=$label;$missingCounts[$label]++;}
+  }
   $row['missing']=$missing;
-  $row['health_assessable_fields']=count($fieldMap);
-  $row['health_score']=count($fieldMap)>0 ? (int)round((count($fieldMap)-count($missing))/count($fieldMap)*100) : null;
+  $row['health_assessable_fields']=$assessable;
+  $row['health_score']=$assessable>0 ? (int)round(($assessable-count($missing))/$assessable*100) : null;
   $row['suggested_description']='';
   $row['suggested_description_status']='existing_description';
   if(trim((string)($row['description']??''))==='' && trim((string)($row['short_description']??''))===''){
@@ -124,7 +117,7 @@ try {
    $kind=trim((string)($row['category']??''));
    $age=trim((string)($row['age_range']??''));
    $venue=trim((string)($row['venue_venue_name']??''));
-   $town=trim((string)($row['town']??$row['venue_town']??''));
+   $town=bh_listing_first_nonblank($row,['town','venue_town']);
    $region=trim((string)($row['region']??''));
    $where=trim(implode(', ',array_filter([$venue,$town,$region])));
    $placeholderTitle=in_array(strtolower($activity),['untitled','untitled listing','new listing','tbc','tbd'],true);
@@ -150,22 +143,22 @@ try {
  $duplicateGroups=[];
  foreach($rows as $index=>$row){
   $titleKey=$normalise((string)($row['title']??''));
-  $placeKey=$normalise((string)($row['town']??$row['venue_town']??$row['venue_venue_name']??''));
-  if($titleKey!=='') $duplicateGroups[$titleKey.'|'.$placeKey][]=$index;
+  $placeKey=$normalise(bh_listing_first_nonblank($row,['town','venue_town','venue_venue_name']));
+  if($titleKey!==''&&$placeKey!=='') $duplicateGroups[$titleKey.'|'.$placeKey][]=$index;
  }
  foreach($rows as &$row){
   $issues=[];
-  foreach(['activity_website'=>'Website','booking_url'=>'Booking link','facebook_url'=>'Facebook','instagram_url'=>'Instagram'] as $key=>$label){
+  foreach(['activity_website'=>'Website','organiser_website'=>'Organiser website','booking_url'=>'Booking link','facebook_url'=>'Facebook','instagram_url'=>'Instagram'] as $key=>$label){
    $value=trim((string)($row[$key]??''));
    if($value!=='' && !filter_var($value,FILTER_VALIDATE_URL)) $issues[]=$label.' may be an invalid URL';
   }
-  $email=trim((string)($row['contact_email']??$row['organiser_email']??''));
+  $email=bh_listing_first_nonblank($row,['contact_email','organiser_email']);
   if($email!=='' && !filter_var($email,FILTER_VALIDATE_EMAIL)) $issues[]='Email may be invalid';
-  $phone=trim((string)($row['activity_phone']??$row['organiser_phone']??''));
-  if($phone!=='' && !preg_match('/^[0-9+() .-]{7,25}$/',$phone)) $issues[]='Telephone format needs checking';
-  $postcode=trim((string)($row['postcode']??$row['venue_postcode']??''));
+  $phone=bh_listing_first_nonblank($row,['activity_phone','organiser_phone']);
+  if($phone!=='' && !bh_listing_telephone_valid($phone)) $issues[]='Telephone format needs checking';
+  $postcode=bh_listing_first_nonblank($row,['postcode','venue_postcode']);
   if($postcode!=='' && !preg_match('/^[A-Z]{1,2}[0-9][A-Z0-9]?\s*[0-9][A-Z]{2}$/i',$postcode)) $issues[]='Postcode format needs checking';
-  foreach(['end_date','next_session_date','session_start','start_date'] as $dateKey){
+  foreach(['end_date','next_session_date','start_date'] as $dateKey){
    $date=trim((string)($row[$dateKey]??''));
    if($date!=='' && strtotime($date)!==false && strtotime($date)<strtotime('today')) {$issues[]='Past date in '.$dateKey;break;}
   }
@@ -177,15 +170,16 @@ try {
    $issues[]='All active schedules have ended';
   }
   $titleKey=$normalise((string)($row['title']??''));
-  $placeKey=$normalise((string)($row['town']??$row['venue_town']??$row['venue_venue_name']??''));
+  $placeKey=$normalise(bh_listing_first_nonblank($row,['town','venue_town','venue_venue_name']));
   $group=$titleKey.'|'.$placeKey;
-  $row['possible_duplicate']=($titleKey!=='' && count($duplicateGroups[$group]??[])>1);
+  $row['possible_duplicate']=($titleKey!=='' && $placeKey!=='' && count($duplicateGroups[$group]??[])>1);
   $row['validation_issues']=$issues;
   $row['issue_count']=count($issues)+($row['possible_duplicate']?1:0);
  }
  unset($row);
  // Keep the latest queue outcome separate from the last successful inspection timestamp.
- $queueByActivity=[];
+ $queueByActivity=[];$manualTarget=0;
+ try{$manualTarget=bh_listing_manual_health_target(bh_listing_worker_settings($db));}catch(Throwable $ignored){}
  try {
   $queueRows=$db->query("SELECT target_id,last_checked_at,next_check_at,status FROM bh_listing_check_queue WHERE check_type='health'")->fetchAll(PDO::FETCH_ASSOC);
   foreach($queueRows as $queueRow) $queueByActivity[(int)$queueRow['target_id']]=$queueRow;
@@ -197,13 +191,14 @@ try {
   $queueStatus=(string)($queueRow['status']??'not_queued');
   $healthRow['health_check_status']=in_array($queueStatus,['failed','skipped','processing'],true)?$queueStatus:($queueStatus==='checked'||($queueStatus==='pending'&&!empty($queueRow['last_checked_at']))?'checked':($queueStatus==='pending'?'pending':'not_queued'));
   $healthRow['health_last_checked_at']=$queueRow['last_checked_at']??null;
+  $healthRow['health_manual_queued']=$manualTarget===(int)$healthRow['id'];
  }
  unset($healthRow);
  $totals=['listings'=>count($rows),'with_missing'=>0,'description_missing'=>0,'average_health'=>0,'validation_issues'=>0,'possible_duplicates'=>0];
  $score=0;
  foreach($rows as $row){ if(count($row['missing']))$totals['with_missing']++; if(in_array('Description',$row['missing'],true))$totals['description_missing']++; $totals['validation_issues']+=count($row['validation_issues']??[]); if(!empty($row['possible_duplicate']))$totals['possible_duplicates']++; $score+=(int)$row['health_score']; }
  $totals['average_health']=$totals['listings']?(int)round($score/$totals['listings']):0;
- bh_health_reply(200,['ok'=>true,'read_only'=>true,'csrf'=>$_SESSION['bh_listing_review_csrf'],'totals'=>$totals,'missing_counts'=>$missingCounts,'data'=>$rows,'message'=>'Read-only checks include completeness, format validation, past-date flags and likely same-title/same-location duplicates. Findings are suggestions only; no listings are changed.']);
+ bh_health_reply(200,['ok'=>true,'read_only'=>true,'csrf'=>$_SESSION['bh_listing_review_csrf'],'totals'=>$totals,'directory_total'=>$directoryTotal,'truncated'=>$truncated,'missing_counts'=>$missingCounts,'data'=>$rows,'message'=>'Read-only checks include completeness, format validation, past-date flags and likely same-title/same-location duplicates. Findings are suggestions only; no listings are changed.']);
 } catch(Throwable $e) {
  error_log('Listing health checker: '.$e->getMessage());
  bh_health_reply(500,['ok'=>false,'error'=>'Listing health check could not be completed.']);
