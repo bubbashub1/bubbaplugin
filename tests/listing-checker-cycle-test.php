@@ -34,6 +34,16 @@ check(bh_listing_timetable_missing(['current_schedule_count'=>1,'current_session
 check(bh_listing_timetable_missing(['current_session_count'=>1])===false,'Direct legacy session satisfies timetable');
 check(bh_listing_timetable_missing(['current_schedule_count'=>0])===true,'Missing supported timetable must be flagged');
 check(bh_listing_timetable_missing([])===null,'Unsupported timetable must not count against completeness');
+check(bh_listing_manual_health_target([])===0,'No individual request is the default');
+check(bh_listing_manual_health_target(['health_manual_target_id'=>'42'])===42,'Exact individual target');
+foreach(['','-5','1.5','12junk','99999999999999999999999999999999'] as $raw){
+    $rejected=false;try{bh_listing_manual_health_target(['health_manual_target_id'=>$raw]);}catch(InvalidArgumentException $e){$rejected=true;}
+    check($rejected,'Malformed manual target must not become a batch or a different activity');
+}
+check(!bh_listing_worker_window_allowed([],'health',$now),'Disabled worker cannot run individual checks');
+check(!bh_listing_worker_window_allowed(['health_enabled'=>'1','health_paused'=>'1'],'health',$now),'Paused worker cannot run individual checks');
+check(!bh_listing_worker_window_allowed(['health_enabled'=>'1','window_start'=>'08:00','window_end'=>'09:00'],'health',$now),'Manual target respects its window');
+check(bh_listing_worker_window_allowed(['health_enabled'=>'1','window_start'=>'22:00','window_end'=>'04:00'],'health',$now),'Manual check supports an overnight allowed window');
 // Run against a temporary table on the disposable CI database only.
 if (getenv('LISTING_CHECKER_TEST_MYSQL') === '1') {
     $db = new PDO('mysql:host=127.0.0.1;port=3306;dbname=listing_checker_test', 'root', 'root', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);

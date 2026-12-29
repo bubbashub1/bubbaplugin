@@ -30,8 +30,14 @@ $lock=$db->query("SELECT GET_LOCK('bh_listing_checker_health',0)")->fetchColumn(
 ";exit;}
 $runId=0;
 try{
- if(!bh_listing_claim_day($db,'health',$now)){echo "Not due or worker disabled/paused\n";return;}
  $settings=bh_listing_worker_settings($db);$get=static fn($k,$d='')=>(string)($settings[$k]??$d);
+ $now=new DateTimeImmutable('now',new DateTimeZone($get('timezone','Europe/London')));
+ if(!bh_listing_worker_window_allowed($settings,'health',$now)){echo "Health worker disabled, paused or outside run window\n";return;}
+ try{$manualTarget=bh_listing_manual_health_target($settings);}catch(InvalidArgumentException $e){
+  bh_listing_save_setting($db,'health_manual_target_id','0');
+  fwrite(STDERR,"Invalid individual health check target; cleared without processing a batch\n");return;
+ }
+ if(!$manualTarget&&!bh_listing_claim_day($db,'health',$now)){echo "Not due or worker disabled/paused\n";return;}
  $cols=$db->query("SHOW COLUMNS FROM bh_activities")->fetchAll(PDO::FETCH_COLUMN);if(!$cols||!in_array('id',$cols,true))throw new RuntimeException('bh_activities table unavailable');
  $tableNames=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);$tableSet=array_fill_keys($tableNames,true);
  $columnsFor=static function(string $table) use($db,$tableSet): array {return isset($tableSet[$table])?$db->query('SHOW COLUMNS FROM `'.$table.'`')->fetchAll(PDO::FETCH_COLUMN):[];};
@@ -45,13 +51,15 @@ try{
  $hasDirectVenue=in_array('activity_id',$venueCols,true)&&in_array('id',$venueCols,true);
  $hasSchedules=in_array('activity_id',$scheduleCols,true)&&in_array('id',$scheduleCols,true);
  // INSERT IGNORE discovers newly-created listings; existing queue rows are retained for recurring checks.
- $db->exec("INSERT IGNORE INTO bh_listing_check_queue(check_type,target_id,target_term_id,status,next_check_at) SELECT 'health',id,0,'pending',NOW() FROM bh_activities");
+ if(!$manualTarget)$db->exec("INSERT IGNORE INTO bh_listing_check_queue(check_type,target_id,target_term_id,status,next_check_at) SELECT 'health',id,0,'pending',NOW() FROM bh_activities");
  $q=$db->prepare("INSERT INTO bh_listing_check_runs(check_type,status,started_at) VALUES('health','running',NOW())");$q->execute();$runId=(int)$db->lastInsertId();
  $limit=max(1,min(100,(int)$get('batch_size','30')));$runtime=max(30,min(600,(int)$get('max_runtime_seconds','240')));$deadline=microtime(true)+$runtime;
  $titleExpr=in_array('title',$cols,true)?"COALESCE(a.title,'')":"''";
  [$cursorTitle,$cursorId]=bh_listing_cursor($settings,'health');
+ if($manualTarget){$queue=bh_listing_health_one_queue($db,$manualTarget);}else{
  $due=$db->prepare("SELECT q.id,q.target_id,".$titleExpr." AS cursor_title FROM bh_listing_check_queue q LEFT JOIN bh_activities a ON a.id=q.target_id WHERE q.check_type='health' AND q.status IN('pending','failed') AND (q.next_check_at IS NULL OR q.next_check_at<=NOW()) ORDER BY CASE WHEN ".$titleExpr.">? OR (".$titleExpr."=? AND q.target_id>?) THEN 0 ELSE 1 END,".$titleExpr.",q.target_id LIMIT ".$limit);
  $due->execute([$cursorTitle,$cursorTitle,$cursorId]);$queue=$due->fetchAll(PDO::FETCH_ASSOC);
+ }
  $fields=['title','description','short_description','category','age_range','booking_url','facebook_url','instagram_url','image_path','start_date','end_date','next_session_date','price_from','is_free','updated_at'];
  $select=['a.id'];foreach($fields as $f)if(in_array($f,$cols,true))$select[]='a.`'.$f.'`';
  $fallbacks=[
@@ -97,11 +105,11 @@ try{
  $markFailed=$db->prepare("UPDATE bh_listing_check_queue SET status='failed',attempts=attempts+1,last_error=?,next_check_at=DATE_ADD(NOW(), INTERVAL LEAST(24,POW(2,LEAST(attempts,4))) HOUR) WHERE id=?");
  $markSkipped=$db->prepare("UPDATE bh_listing_check_queue SET status='skipped',attempts=attempts+1,last_error=?,next_check_at=NULL WHERE id=?");
  $staleAfterDays=max(30,min(1095,(int)$get('stale_after_days','180')));
- $done=0;$errors=0;$skipped=0;
+ $done=0;$errors=0;$skipped=$manualTarget&&!$queue?1:0;
  foreach($queue as $item){
   if(microtime(true)>$deadline)break;
   $qid=(int)$item['id'];$aid=(int)$item['target_id'];
-  bh_listing_checkpoint($db,'health',(string)$item['cursor_title'],$aid);
+  if(!$manualTarget)bh_listing_checkpoint($db,'health',(string)$item['cursor_title'],$aid);
   try{
    $read->execute([$aid]);$row=$read->fetch(PDO::FETCH_ASSOC);
    if(!$row){$markSkipped->execute(['Activity no longer exists',$qid]);$skipped++;continue;}
@@ -160,9 +168,12 @@ try{
    $markDone->execute([$qid]);$done++;
   }catch(Throwable $e){$errors++;$markFailed->execute([substr($e->getMessage(),0,900),$qid]);}
  }
- $remaining=(int)$db->query("SELECT COUNT(*) FROM bh_listing_check_queue q INNER JOIN bh_activities a ON a.id=q.target_id WHERE q.check_type='health' AND q.status IN('pending','failed') AND q.last_checked_at IS NULL")->fetchColumn();
- $summary=json_encode(['processed'=>$done,'skipped'=>$skipped,'errors'=>$errors,'remaining'=>$remaining,'remaining_first_check'=>$remaining,'next_check_hours'=>$interval]);
- $finish=$db->prepare("UPDATE bh_listing_check_runs SET status='completed',finished_at=NOW(),processed_count=?,error_count=?,summary_json=? WHERE id=?");$finish->execute([$done,$errors,$summary,$runId]);echo $summary."
+ $remaining=(int)$db->query("SELECT COUNT(*) FROM bh_activities a LEFT JOIN bh_listing_check_queue q ON a.id=q.target_id AND q.check_type='health' AND q.target_term_id=0 WHERE q.last_checked_at IS NULL")->fetchColumn();
+ $summary=json_encode(['processed'=>$done,'skipped'=>$skipped,'errors'=>$errors,'remaining'=>$remaining,'remaining_first_check'=>$remaining,'manual_target_id'=>$manualTarget?:null,'next_check_hours'=>$interval]);
+ $finish=$db->prepare("UPDATE bh_listing_check_runs SET status='completed',finished_at=NOW(),processed_count=?,error_count=?,summary_json=? WHERE id=?");$finish->execute([$done,$errors,$summary,$runId]);
+ // Only clear after the requested run has a recorded terminal result. Preserve batch and cursor settings.
+ if($manualTarget&&($done+$errors+$skipped)>0)bh_listing_save_setting($db,'health_manual_target_id','0');
+ echo $summary."
 ";
 }catch(Throwable $e){if($runId){$s=$db->prepare("UPDATE bh_listing_check_runs SET status='failed',finished_at=NOW(),summary_json=? WHERE id=?");$s->execute([json_encode(['error'=>$e->getMessage()]),$runId]);}error_log('Listing checker: '.$e->getMessage());fwrite(STDERR,"Worker failed; see PHP error log
 ");exit(1);}

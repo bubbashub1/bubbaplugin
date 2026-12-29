@@ -6,14 +6,8 @@ header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
 header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
-ini_set('session.use_strict_mode','1');
-ini_set('session.use_only_cookies','1');
-$secure=!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off';
-session_set_cookie_params(['lifetime'=>0,'path'=>'/','secure'=>$secure,'httponly'=>true,'samesite'=>'Lax']);
-session_name('BUBBAHUB_ADMINSESSID');
-session_start();
+require_once __DIR__.'/admin-session-guard.php';
 function bh_lcr_reply(int $status,array $data): never { http_response_code($status); echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE); exit; }
-if(empty($_SESSION['bh_admin_authenticated'])) bh_lcr_reply(401,['ok'=>false,'error'=>'Admin login required.']);
 try {
  require_once __DIR__.'/db.php'; require_once __DIR__.'/lib/listing-research-approval.php'; require_once __DIR__.'/lib/listing-research-targets.php'; require_once __DIR__.'/lib/listing-discovery-identity.php'; $db=bh_mysql();
  foreach(['bh_listing_check_findings','bh_activities'] as $table){$q=$db->query('SHOW TABLES LIKE '.$db->quote($table));if(!$q->fetchColumn())bh_lcr_reply(503,['ok'=>false,'error'=>'Listing Checker database migration is required.']);}

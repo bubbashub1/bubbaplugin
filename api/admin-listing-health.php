@@ -6,14 +6,8 @@ header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
 header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
-ini_set('session.use_strict_mode','1');
-ini_set('session.use_only_cookies','1');
-$secure=!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off';
-session_set_cookie_params(['lifetime'=>0,'path'=>'/','secure'=>$secure,'httponly'=>true,'samesite'=>'Lax']);
-session_name('BUBBAHUB_ADMINSESSID');
-session_start();
+require_once __DIR__.'/admin-session-guard.php';
 function bh_health_reply(int $status,array $data): never { http_response_code($status); echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE); exit; }
-if(empty($_SESSION['bh_admin_authenticated'])) bh_health_reply(401,['ok'=>false,'error'=>'Admin login required.']);
 $_SESSION['bh_listing_review_csrf']??=bin2hex(random_bytes(32));
 if(($_SERVER['REQUEST_METHOD']??'GET')!=='GET') bh_health_reply(405,['ok'=>false,'error'=>'GET only. This first release is read-only.']);
 try {
@@ -184,7 +178,8 @@ try {
  }
  unset($row);
  // Keep the latest queue outcome separate from the last successful inspection timestamp.
- $queueByActivity=[];
+ $queueByActivity=[];$manualTarget=0;
+ try{$manualTarget=bh_listing_manual_health_target(bh_listing_worker_settings($db));}catch(Throwable $ignored){}
  try {
   $queueRows=$db->query("SELECT target_id,last_checked_at,next_check_at,status FROM bh_listing_check_queue WHERE check_type='health'")->fetchAll(PDO::FETCH_ASSOC);
   foreach($queueRows as $queueRow) $queueByActivity[(int)$queueRow['target_id']]=$queueRow;
@@ -196,6 +191,7 @@ try {
   $queueStatus=(string)($queueRow['status']??'not_queued');
   $healthRow['health_check_status']=in_array($queueStatus,['failed','skipped','processing'],true)?$queueStatus:($queueStatus==='checked'||($queueStatus==='pending'&&!empty($queueRow['last_checked_at']))?'checked':($queueStatus==='pending'?'pending':'not_queued'));
   $healthRow['health_last_checked_at']=$queueRow['last_checked_at']??null;
+  $healthRow['health_manual_queued']=$manualTarget===(int)$healthRow['id'];
  }
  unset($healthRow);
  $totals=['listings'=>count($rows),'with_missing'=>0,'description_missing'=>0,'average_health'=>0,'validation_issues'=>0,'possible_duplicates'=>0];

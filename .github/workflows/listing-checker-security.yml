@@ -37,11 +37,16 @@ jobs:
         with:
           php-version: '8.2'
           coverage: none
+      - name: Check individual editor panel JavaScript syntax
+        run: node --check assets/js/admin-listing-health-one.js
       - name: Lint Listing Checker PHP
         run: |
           set -eu
           for file in \
             api/admin-listing-checker-settings.php \
+            api/admin-listing-checker-run-one.php \
+            api/admin-session-guard.php \
+            tests/listing-health-one-worker-test.php \
             api/admin-listing-schema-diagnostic.php \
             api/lib/listing-directory-schema.php \
             api/lib/listing-directory-write.php \
@@ -86,6 +91,14 @@ jobs:
         env:
           LISTING_CHECKER_TEST_MYSQL: "1"
         run: php tests/listing-checker-cycle-test.php
+      - name: Test one-target health worker on disposable MySQL
+        env:
+          LISTING_CHECKER_TEST_MYSQL: "1"
+          MYSQL_PWD: root
+        run: |
+          mysql -h 127.0.0.1 -P 3306 -u root -e "CREATE DATABASE listing_checker_manual_test"
+          mysql -h 127.0.0.1 -P 3306 -u root listing_checker_manual_test < database/listing-checker-schema.sql
+          php tests/listing-health-one-worker-test.php
       - name: Test admin approval allowlist and non-overwrite rules
         run: php tests/listing-research-approval-test.php
       - name: Test ongoing activity evidence without web requests
@@ -135,11 +148,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          grep -q "bh_admin_authenticated" api/admin-listing-checker-settings.php
+          grep -q "bh_admin_authenticated" api/admin-session-guard.php
+          for endpoint in api/admin-listing-checker-settings.php api/admin-listing-review.php api/admin-listing-health.php api/admin-listing-schema-diagnostic.php api/admin-listing-checker-run-one.php; do
+            grep -q "admin-session-guard.php" "$endpoint"
+          done
+          grep -q "HTTP_ORIGIN" api/admin-listing-checker-run-one.php
+          grep -q "hash_equals" api/admin-listing-checker-run-one.php
+          grep -q "CONTENT_LENGTH" api/admin-listing-checker-run-one.php
+          grep -q "GET_LOCK('bh_listing_checker_health',0)" api/admin-listing-checker-run-one.php
+          grep -q "admin-listing-health-one.js" admin/admin-activities-add-listing.html
           grep -q "hash_equals" api/admin-listing-checker-settings.php
           grep -q "HTTP_ORIGIN" api/admin-listing-checker-settings.php
           grep -q "CONTENT_LENGTH" api/admin-listing-checker-settings.php
-          grep -q "bh_admin_authenticated" api/admin-listing-review.php
           grep -q "Search quer" admin/admin-listing-review.html
           grep -q "query_variant" admin/admin-listing-review.html
           grep -q "Website evidence check" admin/admin-listing-review.html
