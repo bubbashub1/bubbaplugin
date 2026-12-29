@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 header('Content-Type: application/json; charset=utf-8');
-header('Cache-Control: no-store');
+header('Cache-Control: private, no-store');
 
 function bh_hub_json(int $status, array $data): never {
     http_response_code($status);
@@ -405,7 +405,8 @@ try {
 
     bh_hub_json(400, ['ok' => false, 'error' => 'unknown_action']);
 } catch (Throwable $e) {
-    error_log('Bubba Hub My Hub API failed: ' . $e->getMessage());
+    // Exception messages can contain family data or database connection details.
+    error_log('Bubba Hub My Hub API failed');
     bh_hub_json(500, ['ok' => false, 'error' => 'my_hub_error', 'message' => 'My Hub is temporarily unavailable. Please try again.']);
 }
 ?>
