@@ -72,6 +72,8 @@ jobs:
             tests/listing-research-evidence-test.php \
             api/listing-checker-monitor-cron.php \
             api/lib/listing-activity-evidence.php \
+            api/lib/listing-content-monitor.php \
+            tests/listing-content-monitor-test.php \
             tests/listing-activity-evidence-test.php \
             api/lib/listing-checker-cycle.php \
             api/lib/listing-research-approval.php \
@@ -107,6 +109,14 @@ jobs:
         run: php tests/listing-research-approval-test.php
       - name: Test ongoing activity evidence without web requests
         run: php tests/listing-activity-evidence-test.php
+      - name: Test existing-source content changes and selected stale-safe replacement on disposable MySQL
+        env:
+          LISTING_CHECKER_TEST_MYSQL: "1"
+          MYSQL_PWD: root
+        run: |
+          mysql -h 127.0.0.1 -P 3306 -u root -e "CREATE DATABASE listing_checker_content_test"
+          mysql -h 127.0.0.1 -P 3306 -u root listing_checker_content_test < database/listing-checker-schema.sql
+          php tests/listing-content-monitor-test.php
       - name: Test existing directory relationships on disposable MySQL
         env:
           LISTING_CHECKER_TEST_MYSQL: "1"
@@ -210,6 +220,11 @@ jobs:
           grep -q "No listing data was changed" api/listing-checker-research-cron.php
           grep -q "PHP_SAPI !== 'cli'" api/listing-checker-preflight.php
           grep -q "PHP_SAPI !== 'cli'" api/listing-checker-monitor-cron.php
+          grep -q "bh_listing_content_record" api/listing-checker-monitor-cron.php
+          ! grep -q "bh_listing_content_approve" api/listing-checker-monitor-cron.php
+          grep -q "apply_content_change" api/admin-listing-review.php
+          grep -q "data-content-confirm" admin/admin-listing-review.html
+          grep -q "source_content_observation" api/admin-listing-review.php
           ! grep -q "UPDATE bh_activities" api/listing-checker-monitor-cron.php
           ! grep -q "DELETE FROM bh_activities" api/listing-checker-monitor-cron.php
           grep -q "GET_LOCK" api/listing-checker-health-cron.php

@@ -6,6 +6,8 @@ require_once __DIR__.'/db.php';
 require_once __DIR__.'/lib/listing-checker-cycle.php';
 require_once __DIR__.'/lib/safe-fetch.php';
 require_once __DIR__.'/lib/listing-activity-evidence.php';
+require_once __DIR__.'/lib/listing-content-monitor.php';
+require_once __DIR__.'/lib/listing-research-targets.php';
 $db=bh_mysql();
 $settings=bh_listing_worker_settings($db);
 if(($settings['monitor_enabled']??'0')!=='1'||($settings['monitor_paused']??'0')==='1'){echo "Activity monitoring disabled or paused\n";exit;}
@@ -27,8 +29,8 @@ try{
  $tables=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
  $orgCols=in_array('bh_organisers',$tables,true)?$db->query('SHOW COLUMNS FROM bh_organisers')->fetchAll(PDO::FETCH_COLUMN):[];
  $join=in_array('organiser_id',$cols,true)&&in_array('id',$orgCols,true);
- $select=['a.id','a.title'];
- foreach(['website','town','region','category'] as $field)if(in_array($field,$cols,true))$select[]='a.`'.$field.'`';
+ $select=array_merge(['a.id','a.title'],bh_listing_research_venue_projection(bh_listing_directory_schema($db)));
+ foreach(['website','town','region','postcode','category'] as $field)if(in_array($field,$cols,true))$select[]='a.`'.$field.'`';
  if($join)foreach(['website','organisation_name'] as $field)if(in_array($field,$orgCols,true))$select[]='o.`'.$field.'` AS organiser_'.$field;
  $limit=max(1,min(100,(int)($settings['batch_size']??30)));
  $requests=0;$budget=max(1,min(30,(int)($settings['request_limit']??30)));
@@ -38,15 +40,27 @@ try{
  $query->execute([$title,$title,$id]);$rows=$query->fetchAll(PDO::FETCH_ASSOC);
  $find=$db->prepare("SELECT id,candidate_json,review_status FROM bh_listing_check_findings WHERE check_type='health' AND finding_type='activity_running_status' AND activity_id=? ORDER BY id DESC LIMIT 1");
  $insert=$db->prepare("INSERT INTO bh_listing_check_findings(check_type,activity_id,candidate_json,finding_type,source_url,review_status,checked_at) VALUES('health',?,?,'activity_running_status',?,'new',NOW())");
- $processed=0;$errors=0;$outcomes=['unverified'=>0,'recent_or_future_event'=>0,'possible_closure'=>0];
+ $processed=0;$errors=0;$contentObserved=0;$contentChanges=0;$contentErrors=0;$outcomes=['unverified'=>0,'recent_or_future_event'=>0,'possible_closure'=>0];
  foreach($rows as $row){
   if($requests >= $budget||microtime(true)+12>$deadline)break;
   $aid=(int)$row['id'];bh_listing_checkpoint($db,'monitor',(string)$row['title'],$aid);
   try{
    $assessment=['assessment'=>'unverified','evidence_quote'=>'','event_date'=>null];$source=null;
-   $urls=array_values(array_unique(array_filter([(string)($row['website']??''),(string)($row['organiser_website']??'')])));
+   $urls=array_values(array_unique(array_filter([trim((string)($row['website']??'')),trim((string)($row['organiser_website']??''))])));
    // Search if no direct source yields dated evidence; validate every result with the same TLS/SSRF-safe fetcher.
-   foreach($urls as $url){if($requests >= $budget||microtime(true)+12>$deadline)break;if(!bh_safe_fetch_url_is_allowed($url))continue;$requests++;$html=bh_safe_https_fetch($url,524288);$result=bh_listing_activity_evidence($html,$row,$now);if($result['assessment']!=='unverified'){$assessment=$result;$source=$url;break;}}
+   foreach($urls as $url){
+    if($requests >= $budget||microtime(true)+12>$deadline)break;
+    if(!bh_safe_fetch_url_is_allowed($url))continue;
+    $requests++;$html=bh_safe_https_fetch($url,524288);
+    $result=bh_listing_activity_evidence($html,$row,$now);
+    // Reuse the same successful direct fetch; no additional requests or paid services.
+    // Existing-content errors do not suppress independent running/closure signals.
+    if($url===trim((string)($row['website']??''))&&$result['assessment']!=='possible_closure'){
+     try{$observed=bh_listing_content_observation($html,$row,$url,gmdate('c'));if($observed){$contentObserved++;$contentChanges+=bh_listing_content_record($db,$row,$url,$observed);}}
+     catch(Throwable $e){$contentErrors++;error_log('Source content observation listing '.$aid.': '.$e->getMessage());}
+    }
+    if($result['assessment']!=='unverified'){$assessment=$result;$source=$url;break;}
+   }
    if($assessment['assessment']==='unverified'&&$requests<$budget&&microtime(true)+12<$deadline){
     $queries=bh_research_build_queries($row);if($queries){
      $requests++;$rss=bh_safe_https_fetch('https://www.bing.com/search?format=rss&q='.rawurlencode($queries[0].' '.$now->format('Y').' sessions events'),524288);
@@ -70,7 +84,7 @@ try{
    $insert->execute([$aid,json_encode($candidate,JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR),$source]);
   }catch(Throwable $e){$errors++;error_log('Activity monitor listing '.$aid.': '.$e->getMessage());}
  }
- $summary=json_encode(['worker'=>'activity_monitor','processed'=>$processed,'errors'=>$errors,'requests'=>$requests,'outcomes'=>$outcomes]);
+ $summary=json_encode(['worker'=>'activity_monitor','processed'=>$processed,'errors'=>$errors,'requests'=>$requests,'outcomes'=>$outcomes,'content_observations'=>$contentObserved,'content_changes'=>$contentChanges,'content_errors'=>$contentErrors]);
  $finish=$db->prepare("UPDATE bh_listing_check_runs SET status='completed',finished_at=NOW(),processed_count=?,error_count=?,summary_json=? WHERE id=?");$finish->execute([$processed,$errors,$summary,$runId]);echo $summary."\n";
 }catch(Throwable $e){if($runId){$u=$db->prepare("UPDATE bh_listing_check_runs SET status='failed',finished_at=NOW(),summary_json=? WHERE id=?");$u->execute([json_encode(['worker'=>'activity_monitor','error'=>'Worker failed']),$runId]);}error_log('Activity monitor: '.$e->getMessage());exit(1);}
 finally{$db->query("SELECT RELEASE_LOCK('bh_listing_checker_monitor')");}

@@ -9,7 +9,7 @@ header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; bas
 require_once __DIR__.'/admin-session-guard.php';
 function bh_lcr_reply(int $status,array $data): never { http_response_code($status); echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE); exit; }
 try {
- require_once __DIR__.'/db.php'; require_once __DIR__.'/lib/listing-research-approval.php'; require_once __DIR__.'/lib/listing-research-targets.php'; require_once __DIR__.'/lib/listing-discovery-identity.php'; $db=bh_mysql();
+ require_once __DIR__.'/db.php'; require_once __DIR__.'/lib/listing-research-approval.php'; require_once __DIR__.'/lib/listing-research-targets.php'; require_once __DIR__.'/lib/listing-discovery-identity.php'; require_once __DIR__.'/lib/listing-content-monitor.php'; $db=bh_mysql();
  foreach(['bh_listing_check_findings','bh_activities'] as $table){$q=$db->query('SHOW TABLES LIKE '.$db->quote($table));if(!$q->fetchColumn())bh_lcr_reply(503,['ok'=>false,'error'=>'Listing Checker database migration is required.']);}
  $_SESSION['bh_listing_review_csrf']??=bin2hex(random_bytes(32));
  $method=$_SERVER['REQUEST_METHOD']??'GET';
@@ -17,7 +17,7 @@ try {
   $status=(string)($_GET['status']??'new');$allowed=['all','new','follow_up','approved','rejected','correct','incorrect','resolved'];
   if(!in_array($status,$allowed,true))$status='new';
   $limit=max(1,min(100,(int)($_GET['limit']??50)));$offset=max(0,min(100000,(int)($_GET['offset']??0)));
-  $where=$status==='all'?'':' WHERE f.review_status=?';
+  $where=" WHERE f.finding_type<>'source_content_observation'".($status==='all'?'':' AND f.review_status=?');
   $cols=$db->query('SHOW COLUMNS FROM bh_activities')->fetchAll(PDO::FETCH_COLUMN);
   $tables=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
   $venueCols=in_array('bh_venues',$tables,true)?$db->query('SHOW COLUMNS FROM bh_venues')->fetchAll(PDO::FETCH_COLUMN):[];
@@ -62,9 +62,14 @@ try {
      $row['timetable_venues']=$venueOptions[$aid];
     }
    }
+   if($row['finding_type']==='source_content_change'&&in_array($row['review_status'],['new','follow_up'],true)&&(int)$row['activity_id']>0){
+    $aid=(int)$row['activity_id'];if(!array_key_exists($aid,$activityRows))$activityRows[$aid]=bh_listing_research_row($db,'bh_activities',$aid);
+    try{if(!$activityRows[$aid])throw new DomainException('Listing no longer exists.');bh_listing_content_approval_plan($activityRows[$aid],$row['candidate']);$row['content_can_apply']=true;}
+    catch(InvalidArgumentException|DomainException $e){$row['content_can_apply']=false;$row['content_blocked_reason']=$e->getMessage();}
+   }
    unset($row['candidate_json']);
   }unset($row);
-  $counts=[];foreach($db->query('SELECT review_status,COUNT(*) AS total FROM bh_listing_check_findings GROUP BY review_status')->fetchAll(PDO::FETCH_ASSOC) as $r)$counts[$r['review_status']]=(int)$r['total'];
+  $counts=[];foreach($db->query("SELECT review_status,COUNT(*) AS total FROM bh_listing_check_findings WHERE finding_type<>'source_content_observation' GROUP BY review_status")->fetchAll(PDO::FETCH_ASSOC) as $r)$counts[$r['review_status']]=(int)$r['total'];
   $organisers=[];
   if(in_array('bh_organisers',$tables,true)){
    $orgCols=$db->query('SHOW COLUMNS FROM bh_organisers')->fetchAll(PDO::FETCH_COLUMN);
@@ -167,6 +172,11 @@ try {
    catch(DomainException $e){$db->rollBack();bh_lcr_reply(409,['ok'=>false,'error'=>$e->getMessage()]);}
    catch(Throwable $e){$db->rollBack();throw $e;}
  }
+ if($action==='apply_content_change'){
+  try{$updated=bh_listing_content_approve($db,(int)($input['id']??0),($input['confirmed']??false)===true,(string)($_SESSION['bh_admin_username']??'Administrator'));bh_lcr_reply(200,['ok'=>true,'message'=>'Selected existing listing field updated. Other fields were not changed.']);}
+  catch(InvalidArgumentException $e){bh_lcr_reply(422,['ok'=>false,'error'=>$e->getMessage()]);}
+  catch(DomainException $e){bh_lcr_reply(409,['ok'=>false,'error'=>$e->getMessage()]);}
+ }
  if($action==='apply_suggestions'){
   $id=(int)($input['id']??0);$selected=$input['fields']??null;
   if($id<1||!is_array($selected)||!array_is_list($selected)||!is_array($input['expected_targets']??null))bh_lcr_reply(422,['ok'=>false,'error'=>'Select suggestions to apply. Refresh to see the current destinations.']);
@@ -208,13 +218,15 @@ try {
  if($action!=='update_status')bh_lcr_reply(422,['ok'=>false,'error'=>'Unknown review action.']);
  $id=(int)($input['id']??0);$status=(string)($input['review_status']??'');
  if($id<1||!in_array($status,['new','correct','incorrect','follow_up','approved','rejected','resolved'],true))bh_lcr_reply(422,['ok'=>false,'error'=>'Invalid review update.']);
- $check=$db->prepare("SELECT finding_type FROM bh_listing_check_findings WHERE id=?");$check->execute([$id]);
- $type=$check->fetchColumn();
+ $check=$db->prepare("SELECT finding_type,review_status FROM bh_listing_check_findings WHERE id=?");$check->execute([$id]);
+ $existing=$check->fetch(PDO::FETCH_ASSOC);$type=$existing['finding_type']??null;
+ if($type==='source_content_observation')bh_lcr_reply(422,['ok'=>false,'error'=>'Internal source observation is read-only.']);
+ if($type==='source_content_change'&&(!in_array($existing['review_status'],['new','follow_up'],true)||$status==='approved'))bh_lcr_reply(422,['ok'=>false,'error'=>'Use the explicit replacement control for pending changes. Completed change history cannot be reopened.']);
  if($type==='discovery_candidate')bh_lcr_reply(422,['ok'=>false,'error'=>'Use the discovery draft, Archive or Restore controls.']);
  if($status==='approved'){
   if($type==='auto_research_suggestions')bh_lcr_reply(422,['ok'=>false,'error'=>'Use Apply selected fields to approve research changes.']);
  }
- $stmt=$db->prepare("UPDATE bh_listing_check_findings SET review_status=?,reviewed_at=NOW() WHERE id=? AND finding_type<>'discovery_candidate'");$stmt->execute([$status,$id]);
- if(!$stmt->rowCount()){$check=$db->prepare('SELECT finding_type,activity_id FROM bh_listing_check_findings WHERE id=?');$check->execute([$id]);$existing=$check->fetch(PDO::FETCH_ASSOC);if(!$existing)bh_lcr_reply(404,['ok'=>false,'error'=>'Finding not found.']);if($existing['finding_type']==='discovery_candidate'&&$existing['activity_id'])bh_lcr_reply(409,['ok'=>false,'error'=>'This discovery already created a directory draft. Manage the listing in Activity Manager.']);}
+ $stmt=$db->prepare("UPDATE bh_listing_check_findings SET review_status=?,reviewed_at=NOW() WHERE id=? AND finding_type NOT IN('discovery_candidate','source_content_observation') AND (finding_type<>'source_content_change' OR review_status IN('new','follow_up'))");$stmt->execute([$status,$id]);
+ if(!$stmt->rowCount()){if($type==='source_content_change')bh_lcr_reply(409,['ok'=>false,'error'=>'This change no longer awaits review. Refresh the queue.']);$check=$db->prepare('SELECT finding_type,activity_id FROM bh_listing_check_findings WHERE id=?');$check->execute([$id]);$existing=$check->fetch(PDO::FETCH_ASSOC);if(!$existing)bh_lcr_reply(404,['ok'=>false,'error'=>'Finding not found.']);if($existing['finding_type']==='discovery_candidate'&&$existing['activity_id'])bh_lcr_reply(409,['ok'=>false,'error'=>'This discovery already created a directory draft. Manage the listing in Activity Manager.']);}
  bh_lcr_reply(200,['ok'=>true,'message'=>'Review status saved.']);
 } catch(Throwable $e){error_log('Listing review queue: '.$e->getMessage());bh_lcr_reply(500,['ok'=>false,'error'=>'Unable to load or update the review queue.']);}
