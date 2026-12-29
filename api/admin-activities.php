@@ -26,7 +26,7 @@ function bh_localise_fb_image(string $url): string {
  return 'uploads/activities/'.$name;
 }
 if(empty($_SESSION['bh_admin_authenticated']))bh_admin_response(401,['ok'=>false,'error'=>'Admin login required.']);
-try{require __DIR__.'/db.php';$db=bh_mysql();
+try{require __DIR__.'/db.php';$db=bh_mysql(); require_once __DIR__.'/lib/venue-listing-assignment.php';
  $_SESSION['bh_listing_csrf']??=bin2hex(random_bytes(32));
  // Activity-specific social URLs: preserve independently of shared organiser details.
  $socialCols=$db->query("SHOW COLUMNS FROM bh_activities")->fetchAll(PDO::FETCH_COLUMN);
@@ -110,6 +110,7 @@ try{require __DIR__.'/db.php';$db=bh_mysql();
   try{
    $q=$db->prepare("SELECT id FROM bh_venues WHERE activity_id=? ORDER BY id FOR UPDATE");$q->execute([$id]);$venueIds=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));
    if(count($venueIds)<2||!in_array($venueId,$venueIds,true)||!in_array($targetId,$venueIds,true))throw new RuntimeException('Invalid venue selection. Keep at least one location.');
+   bh_venue_assert_legacy_remap_safe($db,[$venueId,$targetId]);
    $q=$db->prepare("SELECT COUNT(*) FROM bh_sessions WHERE venue_id=?");$q->execute([$venueId]);$moved=(int)$q->fetchColumn();
    $db->prepare("UPDATE bh_sessions SET venue_id=? WHERE venue_id=?")->execute([$targetId,$venueId]);
    $db->prepare("DELETE FROM bh_venues WHERE id=? AND activity_id=?")->execute([$venueId,$id]);
@@ -129,6 +130,7 @@ try{require __DIR__.'/db.php';$db=bh_mysql();
     $key=$name.'|'.$postcodeKey;$vid=(int)$venue['id'];
     if(!isset($keepers[$key])){$keepers[$key]=$vid;continue;}
     $target=$keepers[$key];
+    bh_venue_assert_legacy_remap_safe($db,[$vid,$target]);
     $count=$db->prepare("SELECT COUNT(*) FROM bh_sessions WHERE venue_id=?");$count->execute([$vid]);$moved+=(int)$count->fetchColumn();
     $db->prepare("UPDATE bh_sessions SET venue_id=? WHERE venue_id=?")->execute([$target,$vid]);
     $db->prepare("DELETE FROM bh_venues WHERE id=? AND activity_id=?")->execute([$vid,$id]);$removed++;
@@ -316,5 +318,6 @@ try{require __DIR__.'/db.php';$db=bh_mysql();
   }
   $db->commit();bh_admin_response(200,['ok'=>true,'id'=>$id,'action'=>$action,'sessions_saved'=>$savedSessionCount]);
  }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
-}catch(Throwable $e){error_log('Admin activities: '.get_class($e).' '.$e->getMessage());bh_admin_response(500,['ok'=>false,'error'=>'The listing operation could not be completed. Please try again or contact support.']);}
+}catch(DomainException $e){bh_admin_response(409,['ok'=>false,'error'=>$e->getMessage()]);}
+catch(Throwable $e){error_log('Admin activities: '.get_class($e).' '.$e->getMessage());bh_admin_response(500,['ok'=>false,'error'=>'The listing operation could not be completed. Please try again or contact support.']);}
 ?>

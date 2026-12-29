@@ -9,7 +9,7 @@ header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; bas
 require_once __DIR__.'/admin-session-guard.php';
 function bh_lcr_reply(int $status,array $data): never { http_response_code($status); echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE); exit; }
 try {
- require_once __DIR__.'/db.php'; require_once __DIR__.'/lib/listing-research-approval.php'; require_once __DIR__.'/lib/listing-research-targets.php'; require_once __DIR__.'/lib/listing-discovery-identity.php'; require_once __DIR__.'/lib/listing-content-monitor.php'; require_once __DIR__.'/lib/listing-review-filters.php'; $db=bh_mysql();
+ require_once __DIR__.'/db.php'; require_once __DIR__.'/lib/listing-research-approval.php'; require_once __DIR__.'/lib/listing-research-targets.php'; require_once __DIR__.'/lib/listing-discovery-identity.php'; require_once __DIR__.'/lib/listing-content-monitor.php'; require_once __DIR__.'/lib/listing-review-filters.php'; require_once __DIR__.'/lib/listing-review-version.php'; $db=bh_mysql();
  foreach(['bh_listing_check_findings','bh_activities'] as $table){$q=$db->query('SHOW TABLES LIKE '.$db->quote($table));if(!$q->fetchColumn())bh_lcr_reply(503,['ok'=>false,'error'=>'Listing Checker database migration is required.']);}
  $_SESSION['bh_listing_review_csrf']??=bin2hex(random_bytes(32));
  $method=$_SERVER['REQUEST_METHOD']??'GET';
@@ -44,6 +44,7 @@ try {
   $stmt=$db->prepare($sql);$stmt->execute($status==='all'?[]:[$status]);$rows=$stmt->fetchAll(PDO::FETCH_ASSOC);
   $directorySchema=null;$venueOptions=[];$activityRows=[];
   foreach($rows as &$row){
+   $row['review_version']=bh_listing_review_version($row);
    $row['candidate']=json_decode((string)$row['candidate_json'],true)?:[];
    $row['applicable_fields']=[];$row['applicable_targets']=[];$row['blocked_fields']=[];
    if($row['finding_type']==='auto_research_suggestions'&&in_array($row['review_status'],['new','follow_up'],true)&&(int)$row['activity_id']>0){
@@ -126,6 +127,7 @@ try {
    $db->beginTransaction();
    $q=$db->prepare("SELECT candidate_json,review_status,activity_id FROM bh_listing_check_findings WHERE id=? AND check_type='discovery' AND finding_type='discovery_candidate' FOR UPDATE");$q->execute([$id]);$finding=$q->fetch(PDO::FETCH_ASSOC);
    if(!$finding||!in_array($finding['review_status'],['new','follow_up'],true)||$finding['activity_id'])throw new DomainException('This discovery draft is no longer awaiting review.');
+   bh_listing_require_review_version($finding,$input['review_version']??null);
    $candidate=json_decode((string)$finding['candidate_json'],true,512,JSON_THROW_ON_ERROR);
    bh_listing_require_transactional($db,['bh_listing_check_findings']);
    $candidate['draft']=bh_listing_discovery_draft_input($draft);
@@ -155,11 +157,12 @@ try {
    $q=$db->prepare("SELECT activity_id,candidate_json,review_status FROM bh_listing_check_findings WHERE id=? AND check_type='research' AND finding_type='auto_research_suggestions' FOR UPDATE");
    $q->execute([$id]);$finding=$q->fetch(PDO::FETCH_ASSOC);
    if(!$finding||!in_array($finding['review_status'],['new','follow_up'],true))throw new DomainException('This finding is no longer pending review.');
+   bh_listing_require_review_version($finding,$input['review_version']??null);
    $candidate=json_decode((string)$finding['candidate_json'],true,512,JSON_THROW_ON_ERROR);
    if(!is_array($candidate['suggested_fields']['timetable']??null))throw new DomainException('No pending timetable evidence is available.');
    $aid=(int)$finding['activity_id'];
-   $q=$db->prepare('SELECT id FROM bh_activities WHERE id=? FOR UPDATE');$q->execute([$aid]);
-   if(!$q->fetchColumn())throw new DomainException('Listing no longer exists.');
+   $q=$db->prepare('SELECT * FROM bh_activities WHERE id=? FOR UPDATE');$q->execute([$aid]);
+   $activity=$q->fetch(PDO::FETCH_ASSOC);if(!$activity||in_array(strtolower((string)($activity['status']??'')),['archived','closed','trash','deleted'],true))throw new DomainException('Listing no longer exists or is archived.');
    $saved=bh_listing_append_reviewed_session($db,$aid,$session);
    $days=[1=>'Monday',2=>'Tuesday',3=>'Wednesday',4=>'Thursday',5=>'Friday',6=>'Saturday',7=>'Sunday'];
    $candidate['applied_fields']['timetable']=['old_value'=>null,'value'=>$days[$session['day_of_week']].' '.$session['start_time'].'–'.$session['end_time'].' (weekly, venue #'.$session['venue_id'].')','suggestion'=>$candidate['suggested_fields']['timetable'],'saved_session'=>$saved,'applied_at'=>gmdate('c')];
@@ -174,7 +177,7 @@ try {
    catch(Throwable $e){$db->rollBack();throw $e;}
  }
  if($action==='apply_content_change'){
-  try{$updated=bh_listing_content_approve($db,(int)($input['id']??0),($input['confirmed']??false)===true,(string)($_SESSION['bh_admin_username']??'Administrator'));bh_lcr_reply(200,['ok'=>true,'message'=>'Selected existing listing field updated. Other fields were not changed.']);}
+  try{$updated=bh_listing_content_approve($db,(int)($input['id']??0),($input['confirmed']??false)===true,(string)($_SESSION['bh_admin_username']??'Administrator'),$input['review_version']??null);bh_lcr_reply(200,['ok'=>true,'message'=>'Selected existing listing field updated. Other fields were not changed.']);}
   catch(InvalidArgumentException $e){bh_lcr_reply(422,['ok'=>false,'error'=>$e->getMessage()]);}
   catch(DomainException $e){bh_lcr_reply(409,['ok'=>false,'error'=>$e->getMessage()]);}
  }
@@ -187,9 +190,10 @@ try {
   try{
    $q=$db->prepare("SELECT activity_id,candidate_json,review_status FROM bh_listing_check_findings WHERE id=? AND check_type='research' AND finding_type='auto_research_suggestions' FOR UPDATE");$q->execute([$id]);$finding=$q->fetch(PDO::FETCH_ASSOC);
    if(!$finding||!in_array($finding['review_status'],['new','follow_up'],true))throw new DomainException('This finding is no longer pending review.');
+   bh_listing_require_review_version($finding,$input['review_version']??null);
    $candidate=json_decode((string)$finding['candidate_json'],true,512,JSON_THROW_ON_ERROR);
    $q=$db->prepare('SELECT * FROM bh_activities WHERE id=? FOR UPDATE');$q->execute([(int)$finding['activity_id']]);$activity=$q->fetch(PDO::FETCH_ASSOC);
-   if(!$activity)throw new DomainException('Listing no longer exists.');
+   if(!$activity||in_array(strtolower((string)($activity['status']??'')),['archived','closed','trash','deleted'],true))throw new DomainException('Listing no longer exists or is archived.');
    bh_listing_require_transactional($db,['bh_listing_check_findings','bh_activities']);
    $schema=bh_listing_directory_schema($db);
    $updates=bh_listing_research_target_plan($db,$schema,$activity,(array)($candidate['suggested_fields']??[]),$selected,(array)($input['expected_targets']??[]));

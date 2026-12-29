@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/listing-review-version.php';
 require_once __DIR__.'/research-evidence.php';
 require_once __DIR__.'/listing-directory-write.php';
 
@@ -195,7 +196,7 @@ function bh_listing_content_approval_plan(array $activity,array $candidate): arr
 }
 
 /** Explicit admin action only. Activity row first, then finding row, matching monitor lock order. */
-function bh_listing_content_approve(PDO $db,int $id,bool $confirmed,string $reviewer): array {
+function bh_listing_content_approve(PDO $db,int $id,bool $confirmed,string $reviewer,mixed $reviewVersion): array {
     if(!$confirmed||$id<1)throw new InvalidArgumentException('Confirm the specific replacement before applying.');
     $q=$db->prepare("SELECT activity_id FROM bh_listing_check_findings WHERE id=? AND check_type='health' AND finding_type='source_content_change'");$q->execute([$id]);$aid=(int)$q->fetchColumn();
     if($aid<1)throw new DomainException('Content change finding not found.');
@@ -205,6 +206,7 @@ function bh_listing_content_approve(PDO $db,int $id,bool $confirmed,string $revi
         $q=$db->prepare('SELECT * FROM bh_activities WHERE id=? FOR UPDATE');$q->execute([$aid]);$activity=$q->fetch(PDO::FETCH_ASSOC);
         $q=$db->prepare("SELECT candidate_json,review_status FROM bh_listing_check_findings WHERE id=? AND activity_id=? AND check_type='health' AND finding_type='source_content_change' FOR UPDATE");$q->execute([$id,$aid]);$finding=$q->fetch(PDO::FETCH_ASSOC);
         if(!$activity||!$finding||!in_array($finding['review_status'],['new','follow_up'],true))throw new DomainException('This change is no longer awaiting review.');
+        bh_listing_require_review_version($finding,$reviewVersion);
         $candidate=json_decode((string)$finding['candidate_json'],true,512,JSON_THROW_ON_ERROR);
         $update=bh_listing_content_approval_plan($activity,$candidate);$field=$update['field'];
         $q=$db->prepare("SELECT candidate_json FROM bh_listing_check_findings WHERE check_type='health' AND activity_id=? AND finding_type='source_content_observation' AND BINARY source_url=BINARY ? ORDER BY id DESC LIMIT 1 FOR UPDATE");$q->execute([$aid,$candidate['source_url']]);$raw=$q->fetchColumn();

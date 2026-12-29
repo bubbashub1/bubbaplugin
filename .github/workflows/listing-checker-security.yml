@@ -77,6 +77,11 @@ jobs:
             api/lib/listing-activity-evidence.php \
             api/lib/listing-content-monitor.php \
             api/lib/listing-review-filters.php \
+            api/lib/listing-review-version.php \
+            api/lib/venue-listing-assignment.php \
+            api/admin-location-manage.php \
+            api/admin-activities.php \
+            tests/venue-listing-assignment-test.php \
             tests/listing-content-monitor-test.php \
             tests/listing-activity-evidence-test.php \
             api/lib/listing-checker-cycle.php \
@@ -128,6 +133,14 @@ jobs:
         run: |
           mysql -h 127.0.0.1 -P 3306 -u root -e "CREATE DATABASE listing_checker_public_test"
           php tests/public-activities-layout-test.php
+      - name: Test venue assignments and stale review versions on disposable MySQL
+        env:
+          LISTING_CHECKER_TEST_MYSQL: "1"
+          MYSQL_PWD: root
+        run: |
+          mysql -h 127.0.0.1 -P 3306 -u root -e "CREATE DATABASE listing_checker_venue_test"
+          php tests/venue-listing-assignment-test.php
+          node --check assets/js/admin-venue-assignment.js
       - name: Test existing directory relationships on disposable MySQL
         env:
           LISTING_CHECKER_TEST_MYSQL: "1"
