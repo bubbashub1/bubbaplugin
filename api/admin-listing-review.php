@@ -66,7 +66,7 @@ try {
    }
    if($row['finding_type']==='source_content_change'&&in_array($row['review_status'],['new','follow_up'],true)&&(int)$row['activity_id']>0){
     $aid=(int)$row['activity_id'];if(!array_key_exists($aid,$activityRows))$activityRows[$aid]=bh_listing_research_row($db,'bh_activities',$aid);
-    try{if(!$activityRows[$aid])throw new DomainException('Listing no longer exists.');bh_listing_content_approval_plan($activityRows[$aid],$row['candidate']);$row['content_can_apply']=true;}
+    try{if(!$activityRows[$aid])throw new DomainException('Listing no longer exists.');bh_listing_content_approval_plan($activityRows[$aid],$row['candidate']);if(($row['candidate']['field']??null)==='price_from')bh_listing_content_price_guard($db,$aid);$row['content_can_apply']=true;}
     catch(InvalidArgumentException|DomainException $e){$row['content_can_apply']=false;$row['content_blocked_reason']=$e->getMessage();}
    }
    unset($row['candidate_json']);
@@ -149,11 +149,10 @@ try {
   bh_lcr_reply($responseCode,$response);
  }
  if($action==='apply_timetable'){
-  $id=(int)($input['id']??0);$sessionInput=$input['session']??null;
+  $id=(int)($input['id']??0);$sessionInput=$input['sessions']??null;
   if($id<1||!is_array($sessionInput))bh_lcr_reply(422,['ok'=>false,'error'=>'Confirmed session details are required.']);
-  $db->beginTransaction();
+  $db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$db->beginTransaction();
   try{
-   $session=bh_listing_reviewed_session_input($sessionInput);
    $q=$db->prepare("SELECT activity_id,candidate_json,review_status FROM bh_listing_check_findings WHERE id=? AND check_type='research' AND finding_type='auto_research_suggestions' FOR UPDATE");
    $q->execute([$id]);$finding=$q->fetch(PDO::FETCH_ASSOC);
    if(!$finding||!in_array($finding['review_status'],['new','follow_up'],true))throw new DomainException('This finding is no longer pending review.');
@@ -163,15 +162,16 @@ try {
    $aid=(int)$finding['activity_id'];
    $q=$db->prepare('SELECT * FROM bh_activities WHERE id=? FOR UPDATE');$q->execute([$aid]);
    $activity=$q->fetch(PDO::FETCH_ASSOC);if(!$activity||in_array(strtolower((string)($activity['status']??'')),['archived','closed','trash','deleted'],true))throw new DomainException('Listing no longer exists or is archived.');
-   $saved=bh_listing_append_reviewed_session($db,$aid,$session);
+   $saved=bh_listing_append_reviewed_sessions($db,$aid,$sessionInput);
    $days=[1=>'Monday',2=>'Tuesday',3=>'Wednesday',4=>'Thursday',5=>'Friday',6=>'Saturday',7=>'Sunday'];
-   $candidate['applied_fields']['timetable']=['old_value'=>null,'value'=>$days[$session['day_of_week']].' '.$session['start_time'].'–'.$session['end_time'].' (weekly, venue #'.$session['venue_id'].')','suggestion'=>$candidate['suggested_fields']['timetable'],'saved_session'=>$saved,'applied_at'=>gmdate('c')];
+   $summary=[];foreach($saved as $entry){$session=$entry['session'];$summary[]=$days[$session['day_of_week']].' '.$session['start_time'].'–'.$session['end_time'].' (weekly, venue #'.$session['venue_id'].')';}
+   $candidate['applied_fields']['timetable']=['old_value'=>null,'value'=>implode('; ',$summary),'suggestion'=>$candidate['suggested_fields']['timetable'],'saved_sessions'=>$saved,'applied_at'=>gmdate('c'),'reviewer'=>(string)($_SESSION['bh_admin_username']??'Administrator')];
    unset($candidate['suggested_fields']['timetable']);
    $status=empty($candidate['suggested_fields'])?'approved':'follow_up';
    $q=$db->prepare('UPDATE bh_listing_check_findings SET candidate_json=?,review_status=?,reviewed_at=NOW() WHERE id=?');
    $q->execute([json_encode($candidate,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR),$status,$id]);
    $db->commit();
-   bh_lcr_reply(200,['ok'=>true,'message'=>'Confirmed weekly session saved to the existing directory timetable. Other suggestions remain for review.']);
+   bh_lcr_reply(200,['ok'=>true,'message'=>count($saved).' confirmed weekly session(s) saved to the existing directory timetable. Other suggestions remain for review.']);
   }catch(InvalidArgumentException $e){$db->rollBack();bh_lcr_reply(422,['ok'=>false,'error'=>$e->getMessage()]);}
    catch(DomainException $e){$db->rollBack();bh_lcr_reply(409,['ok'=>false,'error'=>$e->getMessage()]);}
    catch(Throwable $e){$db->rollBack();throw $e;}

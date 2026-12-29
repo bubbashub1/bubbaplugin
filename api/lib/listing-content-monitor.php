@@ -6,7 +6,44 @@ require_once __DIR__.'/listing-directory-write.php';
 
 /** Changed populated values have a separate, narrower approval allowlist. */
 function bh_listing_content_apply_fields(): array {
-    return ['contact_email','contact_phone','facebook_url','instagram_url','booking_url'];
+    return ['contact_email','contact_phone','facebook_url','instagram_url','booking_url','price_from'];
+}
+
+/** A populated price is replaceable only for an explicitly per-session, paid listing,
+ * with an unqualified, exact GBP statement. Free, family, block and unknown units stay manual. */
+function bh_listing_simple_price_change(array $activity,string $value,string $quote): bool {
+    if(($activity['pricing_unit']??null)!=='per_session'||!array_key_exists('is_free',$activity)||(int)$activity['is_free']!==0||
+       (int)($activity['price_per_family']??0)!==0||(!empty($activity['block_length_weeks']))||
+       (isset($activity['price_per_session'])&&(int)$activity['price_per_session']!==1)||
+       !is_numeric($activity['price_from']??null)||(float)$activity['price_from']<=0||(float)$value<=0)return false;
+    if(!preg_match('/^\s*£\s*(\d{1,4}(?:\.\d{1,2})?)\s*(?:per|a)\s*(?:class|session)\s*[.!]?\s*$/iuD',$quote,$m))return false;
+    return bh_listing_content_key('price_from',$m[1])===bh_listing_content_key('price_from',$value);
+}
+
+/** Never change a headline price while a session or booking has its own price.
+ * Lock concrete related rows on approval; incomplete schemas remain review-only. */
+function bh_listing_content_price_guard(PDO $db,int $aid,bool $lock=false): void {
+    $schema=bh_listing_directory_schema($db);
+    $vc=bh_listing_schema_columns($schema,'bh_venues');$sc=bh_listing_schema_columns($schema,'bh_activity_schedules');$lc=bh_listing_schema_columns($schema,'bh_sessions');
+    $query=function(string $table,string $sql)use($db,$aid,$lock):void{
+        if($lock)bh_listing_require_transactional($db,[$table]);
+        $q=$db->prepare($sql.($lock?' FOR UPDATE':''));$q->execute([$aid]);
+        if($q->fetchColumn()!==false)throw new DomainException('A session or booking has separate pricing. Review all pricing in Activity Manager.');
+    };
+    if($schema['bh_activity_schedules']['exists']){
+        if(!bh_listing_schema_has($sc,['activity_id','venue_id','price']))throw new DomainException('Modern timetable pricing cannot be safely checked.');
+        $query('bh_activity_schedules','SELECT price FROM bh_activity_schedules WHERE activity_id=? AND price IS NOT NULL');
+    }
+    if($schema['bh_sessions']['exists']){
+        if(!bh_listing_schema_has($lc,['venue_id','price'])||!bh_listing_schema_has($vc,['id','activity_id']))throw new DomainException('Legacy timetable pricing cannot be safely checked.');
+        if($lock)bh_listing_require_transactional($db,['bh_venues']);
+        $query('bh_sessions','SELECT s.price FROM bh_sessions s INNER JOIN bh_venues v ON v.id=s.venue_id WHERE v.activity_id=? AND s.price IS NOT NULL');
+    }
+    $q=$db->query("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='bh_booking_slots'");$bc=$q->fetchAll(PDO::FETCH_COLUMN);
+    if($bc){
+        if(!bh_listing_schema_has($bc,['activity_id','price']))throw new DomainException('Booking pricing cannot be safely checked.');
+        $query('bh_booking_slots','SELECT price FROM bh_booking_slots WHERE activity_id=? AND price IS NOT NULL');
+    }
 }
 
 /** Only a listing's saved website, never a search result or linked shared organiser site. */
@@ -120,7 +157,7 @@ function bh_listing_content_candidates(array $activity,string $source,array $obs
             if($field!=='description')$current=null;
             elseif(!$hasCurrent||bh_listing_content_key($field,(string)$current)===$key)continue;
         }elseif(!$hasCurrent||bh_listing_content_key($field,(string)$current)===$key)continue;
-        $changes[$field]=['schema_version'=>1,'kind'=>'source_content_change','field'=>$field,'activity_title'=>(string)$activity['title'],'current_value'=>$current===null?null:(string)$current,'proposed_value'=>$proposed,'previous_observed_value'=>$prior,'previous_observed_at'=>$previous[$field]['observed_at']??null,'source_url'=>$source,'source_type'=>'saved_listing_website','source_changed'=>$sourceChanged,'evidence_quote'=>$value['evidence_quote'],'observed_at'=>$value['observed_at'],'confidence_reason'=>'Saved website matched the activity name and available locality (or distinctive domain). Confirm the source belongs to this activity.','manual_only'=>!in_array($field,bh_listing_content_apply_fields(),true),'evidence_note'=>'No directory fields were changed by the monitor. An administrator must verify the evidence.'];
+        $changes[$field]=['schema_version'=>1,'kind'=>'source_content_change','field'=>$field,'activity_title'=>(string)$activity['title'],'current_value'=>$current===null?null:(string)$current,'proposed_value'=>$proposed,'previous_observed_value'=>$prior,'previous_observed_at'=>$previous[$field]['observed_at']??null,'source_url'=>$source,'source_type'=>'saved_listing_website','source_changed'=>$sourceChanged,'evidence_quote'=>$value['evidence_quote'],'observed_at'=>$value['observed_at'],'confidence_reason'=>'Saved website matched the activity name and available locality (or distinctive domain). Confirm the source belongs to this activity.','manual_only'=>!in_array($field,bh_listing_content_apply_fields(),true)||($field==='price_from'&&!bh_listing_simple_price_change($activity,$proposed,$value['evidence_quote'])),'evidence_note'=>'No directory fields were changed by the monitor. An administrator must verify the evidence.'];
     }
     return $changes;
 }
@@ -190,6 +227,7 @@ function bh_listing_content_approval_plan(array $activity,array $candidate): arr
     if(!array_key_exists($field,$activity)||!is_string($candidate['current_value']??null)||trim($candidate['current_value'])===''||(string)$activity[$field]!==$candidate['current_value']||trim((string)($activity['website']??''))!==($candidate['source_url']??null)||(string)($activity['title']??'')!==($candidate['activity_title']??null))throw new DomainException('Listing value, name or source changed. Recheck the listing before approval.');
     if(empty($candidate['evidence_quote'])||!bh_listing_content_source_allowed($candidate['source_url']))throw new DomainException('Source evidence is unavailable.');
     $value=bh_listing_approval_value($field,$candidate['proposed_value']??null);
+    if($field==='price_from'&&!bh_listing_simple_price_change($activity,$value,(string)$candidate['evidence_quote']))throw new DomainException('Price basis or evidence is ambiguous; review in Activity Manager.');
     if($field==='contact_phone'&&!bh_listing_content_valid_phone($value))throw new InvalidArgumentException('Invalid telephone number.');
     if(bh_listing_content_key($field,$value)===bh_listing_content_key($field,(string)$activity[$field]))throw new DomainException('The listing already contains this value.');
     return ['field'=>$field,'value'=>$value,'old_value'=>(string)$activity[$field]];
@@ -200,7 +238,7 @@ function bh_listing_content_approve(PDO $db,int $id,bool $confirmed,string $revi
     if(!$confirmed||$id<1)throw new InvalidArgumentException('Confirm the specific replacement before applying.');
     $q=$db->prepare("SELECT activity_id FROM bh_listing_check_findings WHERE id=? AND check_type='health' AND finding_type='source_content_change'");$q->execute([$id]);$aid=(int)$q->fetchColumn();
     if($aid<1)throw new DomainException('Content change finding not found.');
-    $db->beginTransaction();
+    $db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$db->beginTransaction();
     try{
         bh_listing_require_transactional($db,['bh_activities','bh_listing_check_findings']);
         $q=$db->prepare('SELECT * FROM bh_activities WHERE id=? FOR UPDATE');$q->execute([$aid]);$activity=$q->fetch(PDO::FETCH_ASSOC);
@@ -209,6 +247,7 @@ function bh_listing_content_approve(PDO $db,int $id,bool $confirmed,string $revi
         bh_listing_require_review_version($finding,$reviewVersion);
         $candidate=json_decode((string)$finding['candidate_json'],true,512,JSON_THROW_ON_ERROR);
         $update=bh_listing_content_approval_plan($activity,$candidate);$field=$update['field'];
+        if($field==='price_from')bh_listing_content_price_guard($db,$aid,true);
         $q=$db->prepare("SELECT candidate_json FROM bh_listing_check_findings WHERE check_type='health' AND activity_id=? AND finding_type='source_content_observation' AND BINARY source_url=BINARY ? ORDER BY id DESC LIMIT 1 FOR UPDATE");$q->execute([$aid,$candidate['source_url']]);$raw=$q->fetchColumn();
         $snapshot=$raw?json_decode((string)$raw,true,512,JSON_THROW_ON_ERROR):[];
         if(($snapshot['source_url']??null)!==$candidate['source_url']||bh_listing_content_key($field,(string)($snapshot['fields'][$field]['value']??''))!==bh_listing_content_key($field,$update['value']))throw new DomainException('The most recent source observation no longer supports this replacement.');

@@ -128,21 +128,27 @@ function bh_listing_create_discovery_draft(PDO $db,int $findingId,array $draft):
     return ['activity_id'=>$activityId,'organiser_id'=>$organiser,'created_organiser'=>$newOrganiser,'venue_id'=>$venueId,'retained_draft_fields'=>$retained];
 }
 
-/** Matching public Activity API: when direct venue ownership is available, prefer it. */
+/** Return proven direct, linked and activity-specific scheduled venues.
+ * Do not infer ownership from a shared venue's legacy sessions. */
 function bh_listing_review_venues(PDO $db,int $activityId,array $schema,bool $lock=false): array
 {
-    $venueCols=bh_listing_schema_columns($schema,'bh_venues');
-    $linkCols=bh_listing_schema_columns($schema,'bh_activity_venues');
-    if (!bh_listing_schema_has($venueCols,['id','venue_name'])) return [];
-    $fields=['v.id','v.venue_name'];
-    foreach (['town','postcode'] as $field) if (in_array($field,$venueCols,true)) $fields[]='v.'.$field;
-    if (in_array('activity_id',$venueCols,true)) {
-        $sql='SELECT '.implode(',',$fields).' FROM bh_venues v WHERE v.activity_id=? ORDER BY v.id';
-    } elseif (bh_listing_schema_has($linkCols,['activity_id','venue_id'])) {
-        $sql='SELECT '.implode(',',$fields).' FROM bh_activity_venues av INNER JOIN bh_venues v ON v.id=av.venue_id WHERE av.activity_id=? ORDER BY v.id';
-    } else return [];
-    $q=$db->prepare($sql.($lock?' FOR UPDATE':''));
-    $q->execute([$activityId]);return $q->fetchAll(PDO::FETCH_ASSOC);
+    $vc=bh_listing_schema_columns($schema,'bh_venues');
+    $lc=bh_listing_schema_columns($schema,'bh_activity_venues');
+    $sc=bh_listing_schema_columns($schema,'bh_activity_schedules');
+    $name=in_array('venue_name',$vc,true)?'venue_name':(in_array('name',$vc,true)?'name':null);
+    if(!$name||!in_array('id',$vc,true))return [];
+    $ids=[];
+    foreach(['bh_venues'=>$vc,'bh_activity_venues'=>$lc,'bh_activity_schedules'=>$sc] as $table=>$cols){
+        $column=$table==='bh_venues'?'id':'venue_id';
+        if(!bh_listing_schema_has($cols,['activity_id',$column]))continue;
+        $q=$db->prepare('SELECT `'.$column.'` FROM `'.$table.'` WHERE activity_id=?'.($lock?' FOR UPDATE':''));
+        $q->execute([$activityId]);foreach($q->fetchAll(PDO::FETCH_COLUMN) as $id)if((int)$id>0)$ids[(int)$id]=(int)$id;
+    }
+    if(!$ids)return [];
+    $fields=['id','`'.$name.'` AS venue_name',in_array('activity_id',$vc,true)?'activity_id':'NULL AS activity_id'];
+    foreach(['town','postcode'] as $field)if(in_array($field,$vc,true))$fields[]=$field;
+    $q=$db->prepare('SELECT '.implode(',',$fields).' FROM bh_venues WHERE id IN ('.implode(',',array_fill(0,count($ids),'?')).') ORDER BY id'.($lock?' FOR UPDATE':''));
+    $q->execute(array_values($ids));return $q->fetchAll(PDO::FETCH_ASSOC);
 }
 
 function bh_listing_reviewed_session_input(array $input): array
@@ -169,7 +175,7 @@ function bh_listing_reviewed_session_input(array $input): array
 /** Only for a locked, missing-timetable finding and locked activity. Append a single
  * confirmed weekly session; never delete, overwrite or assign another activity's sessions.
  */
-function bh_listing_append_reviewed_session(PDO $db,int $activityId,array $session): array
+function bh_listing_append_reviewed_session(PDO $db,int $activityId,array $session,bool $firstInBatch=true): array
 {
     $schema=bh_listing_directory_schema($db);
     $venueCols=bh_listing_schema_columns($schema,'bh_venues');
@@ -179,17 +185,19 @@ function bh_listing_append_reviewed_session(PDO $db,int $activityId,array $sessi
     if (!empty($schema['bh_activity_schedules']['exists'])&&!$relationships['activity_schedules']) throw new DomainException('The existing modern timetable table has an unsupported layout; no session will be added.');
     if (!$relationships['activity_schedules']&&!$relationships['legacy_sessions']) throw new DomainException('No supported activity timetable tables are available.');
     $tables=['bh_listing_check_findings','bh_activities','bh_venues'];
-    if (!$relationships['direct_venues']) $tables[]='bh_activity_venues';
+    if ($relationships['linked_venues']) $tables[]='bh_activity_venues';
     if ($relationships['activity_schedules']) $tables[]='bh_activity_schedules';
     if ($relationships['legacy_sessions']) $tables[]='bh_sessions';
     bh_listing_require_transactional($db,$tables);
     $venues=bh_listing_review_venues($db,$activityId,$schema,true);
-    if (!in_array($session['venue_id'],array_map('intval',array_column($venues,'id')),true)) throw new DomainException('Selected venue is not part of this activity.');
+    $selectedVenue=null;foreach($venues as $venue)if((int)$venue['id']===$session['venue_id'])$selectedVenue=$venue;
+    if(!$selectedVenue)throw new DomainException('Selected venue is not part of this activity.');
+    $directOwner=(int)($selectedVenue['activity_id']??0)===$activityId;
     $select=bh_listing_schedule_projection($scheduleCols,$legacyCols,$venueCols);
     if (!$select) throw new DomainException('Unable to check the existing timetable safely.');
     $q=$db->prepare('SELECT '.implode(',',$select).' FROM bh_activities a WHERE a.id=?');
     $q->execute([$activityId]);$current=$q->fetch(PDO::FETCH_ASSOC);
-    if (!$current||(int)($current['current_schedule_count']??0)+(int)($current['current_session_count']??0)>0) throw new DomainException('This listing now has a current timetable. Review it in Activity Manager instead.');
+    if (!$current||($firstInBatch&&(int)($current['current_schedule_count']??0)+(int)($current['current_session_count']??0)>0)) throw new DomainException('This listing now has a current timetable. Review it in Activity Manager instead.');
     // The existing admin editor writes venue-owned bh_sessions. Use that path only
     // for a directly owned venue without modern rows, otherwise use activity schedules.
     $modernRows=false;
@@ -197,7 +205,7 @@ function bh_listing_append_reviewed_session(PDO $db,int $activityId,array $sessi
         $q=$db->prepare('SELECT 1 FROM bh_activity_schedules WHERE activity_id=? AND venue_id=? LIMIT 1 FOR UPDATE');
         $q->execute([$activityId,$session['venue_id']]);$modernRows=(bool)$q->fetchColumn();
     }
-    if ($relationships['legacy_sessions']&&!$modernRows) {
+    if ($relationships['legacy_sessions']&&$directOwner&&!$modernRows) {
         $table='bh_sessions';$columns=$legacyCols;$values=[];
     } elseif ($relationships['activity_schedules']) {
         $table='bh_activity_schedules';$columns=$scheduleCols;$values=['activity_id'=>$activityId];
@@ -210,4 +218,23 @@ function bh_listing_append_reviewed_session(PDO $db,int $activityId,array $sessi
     }
     $id=bh_listing_insert_directory_row($db,$table,$values);
     return ['session_id'=>$id,'table'=>$table,'session'=>$session];
+}
+
+
+/** A missing timetable may contain several reviewer-confirmed recurring sessions.
+ * Validate all rows first, then save atomically within the calling transaction. */
+function bh_listing_append_reviewed_sessions(PDO $db,int $activityId,array $raw): array {
+    if(!$db->inTransaction())throw new LogicException('Timetable approval requires a transaction.');
+    if(!array_is_list($raw)||!$raw||count($raw)>20)throw new InvalidArgumentException('Confirm one to twenty weekly sessions.');
+    $sessions=[];$keys=[];
+    foreach($raw as $row){
+        if(!is_array($row))throw new InvalidArgumentException('Invalid session row.');
+        $session=bh_listing_reviewed_session_input($row);
+        $key=implode('|',[$session['venue_id'],$session['day_of_week'],$session['start_time'],$session['end_time'],$session['start_date'],$session['end_date']]);
+        if(isset($keys[$key]))throw new InvalidArgumentException('Duplicate weekly session. Remove the repeated row.');
+        $keys[$key]=true;$sessions[]=$session;
+    }
+    $saved=[];
+    foreach($sessions as $i=>$session)$saved[]=bh_listing_append_reviewed_session($db,$activityId,$session,$i===0);
+    return $saved;
 }

@@ -33,7 +33,14 @@ $changed=bh_listing_content_observation($html('01392 333333','6.00','Tuesdays at
 $next=bh_listing_content_candidates($row,$source,$changed,$fields);
 content_check($next['contact_phone']['source_changed']===true&&$next['contact_phone']['previous_observed_value']==='01392 222222','Source change stores previous value');
 content_check($next['price_from']['manual_only']&&$next['timetable']['manual_only'],'Price and timetable replacements never auto-apply');
-content_refused(fn()=>bh_listing_content_approval_plan($row,$next['price_from']),'Price replacement must be manually reviewed');
+content_refused(fn()=>bh_listing_content_approval_plan($row,$next['price_from']),'Unknown or qualified price replacement must be manually reviewed');
+$paid=array_replace($row,['pricing_unit'=>'per_session','is_free'=>0]);
+$simple=$changed;$simple['price_from']['evidence_quote']='£6.00 per session.';
+$priceChange=bh_listing_content_candidates($paid,$source,$simple,$fields)['price_from'];
+content_check(!$priceChange['manual_only']&&bh_listing_content_approval_plan($paid,$priceChange)['value']==='6.00','Exact paid per-session price can be individually approved');
+content_refused(fn()=>bh_listing_content_approval_plan(array_replace($paid,['is_free'=>1]),$priceChange),'Free listing cannot be converted to paid');
+content_refused(fn()=>bh_listing_content_approval_plan(array_replace($paid,['pricing_unit'=>'per_block']),$priceChange),'Block price cannot be overwritten by session price');
+content_refused(fn()=>bh_listing_content_approval_plan($paid,array_replace($priceChange,['evidence_quote'=>'£6.00 per session, term time only.'])),'Qualified price remains manual');
 content_refused(fn()=>bh_listing_content_approval_plan(array_replace($row,['contact_phone'=>'01392 444444']),$next['contact_phone']),'Changed listing snapshot prevents approval');
 content_refused(fn()=>bh_listing_content_approval_plan(array_replace($row,['website'=>'https://another.example']),$next['contact_phone']),'Changed source prevents approval');
 content_check(bh_listing_content_approval_plan($row,$next['contact_phone'])===['field'=>'contact_phone','value'=>'01392 333333','old_value'=>'01392 111111'],'Only selected exact allowed field can be replaced');
@@ -91,5 +98,19 @@ if(getenv('LISTING_CHECKER_TEST_MYSQL')==='1'){
     content_check($availability('new')===0&&$availability('resolved')===1,'Successful later fetch resolves availability warning only');
     content_check($countKind('activity')===1&&$countKind('changes')===2,'Closure and manual content findings remain intact');
     content_check($read()===$after,'Availability and content monitoring never write directory fields');
+    $db->exec("ALTER TABLE bh_activities ADD pricing_unit VARCHAR(30),ADD is_free TINYINT DEFAULT 0");
+    $db->exec("UPDATE bh_activities SET pricing_unit='per_session' WHERE id=101");
+    $db->exec("INSERT INTO bh_activities(id,title,website,town,contact_phone,contact_email,booking_url,price_from,description,pricing_unit,is_free) SELECT 102,title,website,town,contact_phone,contact_email,booking_url,price_from,description,'per_session',0 FROM bh_activities WHERE id=101");
+    $paidRow=$db->query('SELECT * FROM bh_activities WHERE id=102')->fetch(PDO::FETCH_ASSOC);
+    bh_listing_content_record($db,$paidRow,$source,['price_from'=>$simple['price_from']]);
+    $priceFinding=(int)$db->query("SELECT id FROM bh_listing_check_findings WHERE activity_id=102 AND finding_type='source_content_change'")->fetchColumn();
+    content_check($priceFinding>0,'Simple paid price change queued; no automatic writes');
+    $db->exec('CREATE TABLE bh_booking_slots(id BIGINT PRIMARY KEY,activity_id BIGINT,price DECIMAL(10,2)) ENGINE=InnoDB');
+    $db->exec('INSERT INTO bh_booking_slots VALUES(1,102,5.00)');
+    content_refused(fn()=>bh_listing_content_approve($db,$priceFinding,true,'Tester',$version($priceFinding)),'Existing booking price blocks approval');
+    $db->exec('DELETE FROM bh_booking_slots WHERE id=1');
+    bh_listing_content_approve($db,$priceFinding,true,'Tester',$version($priceFinding));
+    content_check((float)$db->query('SELECT price_from FROM bh_activities WHERE id=102')->fetchColumn()===6.0,'Only explicitly confirmed headline price updated');
+
 }
 echo "Listing content observation, review and approved replacement tests passed\n";

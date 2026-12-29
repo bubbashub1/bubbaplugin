@@ -154,5 +154,22 @@ if(getenv('LISTING_CHECKER_TEST_MYSQL')==='1'){
     check($db->query('SELECT review_status FROM bh_listing_check_findings WHERE id='.$archiveId)->fetchColumn()==='new','Manual restore reopens original finding');
     check((int)$db->query('SELECT COUNT(*) FROM bh_listing_check_findings')->fetchColumn()===502,'Archive and restore retain original rows, never delete or duplicate them');
 
+    // Multiple confirmed sessions on shared venues use activity-owned schedules.
+    $db->exec("INSERT INTO bh_activities(organiser_id,title,slug) VALUES(1,'Shared timetable','shared-timetable')");
+    $batchId=(int)$db->lastInsertId();$db->prepare('INSERT INTO bh_activity_venues(activity_id,venue_id) VALUES(?,1),(?,2)')->execute([$batchId,$batchId]);
+    $batchRun=static function(array $rows)use($db,$batchId):array{
+        $db->beginTransaction();
+        try{$q=$db->prepare('SELECT id FROM bh_activities WHERE id=? FOR UPDATE');$q->execute([$batchId]);$q->fetchColumn();$result=bh_listing_append_reviewed_sessions($db,$batchId,$rows);$db->commit();return $result;}
+        catch(Throwable $e){$db->rollBack();throw $e;}
+    };
+    $first=array_replace($baseSession,['venue_id'=>'1']);$second=array_replace($baseSession,['venue_id'=>'2','day_of_week'=>'4']);
+    rejects(fn()=>$batchRun([$first,$first]),'Repeated timetable row is refused');
+    rejects(fn()=>$batchRun([$first,array_replace($second,['venue_id'=>'999'])]),'Invalid relationship rolls back entire timetable');
+    check((int)$db->query('SELECT COUNT(*) FROM bh_activity_schedules WHERE activity_id='.$batchId)->fetchColumn()===0,'Failed timetable batch leaves no partial sessions');
+    $savedBatch=$batchRun([$first,$second]);
+    check(count($savedBatch)===2&&array_column($savedBatch,'table')===['bh_activity_schedules','bh_activity_schedules'],'Shared venues receive only activity-specific modern schedule rows');
+    check((int)$db->query('SELECT COUNT(*) FROM bh_activity_schedules WHERE activity_id='.$batchId)->fetchColumn()===2,'Both reviewed sessions saved atomically');
+    rejects(fn()=>$batchRun([$first,$second]),'Cannot replace an already-populated timetable');
+
 }
 echo "Directory draft, confirmed timetable, related record and discovery archive tests passed\n";
