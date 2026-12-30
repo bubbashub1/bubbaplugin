@@ -481,6 +481,14 @@ function bh_social_login(PDO $db, string $provider, string $providerId, string $
         }
         try {
             $db->beginTransaction();
+            // Serialize new social links with verified login-email changes.
+            $lock=$db->prepare("SELECT id,email,role,status,".$verificationSelect." FROM bh_users WHERE id=? LIMIT 1 FOR UPDATE");
+            $lock->execute([(int)$user['id']]);$locked=$lock->fetch(PDO::FETCH_ASSOC);
+            if (!$locked || $locked['status']!=='active' || $locked['role']!==$user['role'] || strcasecmp((string)$locked['email'],$email)!==0) {
+                $db->rollBack();
+                bh_auth_response(409,['ok'=>false,'error'=>'account_changed','message'=>'Your account details changed. Please sign in again.']);
+            }
+            $user=$locked;
             if ($ctx === 'leader' && empty($user['email_verified_at'])) {
                 $db->prepare("UPDATE bh_users SET email_verified_at=NOW() WHERE id=?")->execute([(int)$user['id']]);
             }

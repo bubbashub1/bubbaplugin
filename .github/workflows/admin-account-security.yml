@@ -1,0 +1,37 @@
+name: Admin account security checks
+on:
+  pull_request:
+    paths:
+      - 'admin-auth.php'
+      - 'api/admin-session-policy.php'
+      - 'api/admin-session-guard.php'
+      - 'api/admin-user-directory.php'
+      - 'api/admin-leader-details.php'
+      - 'api/admin-leader-actions.php'
+      - 'api/admin-organiser-profiles.php'
+      - 'api/admin-test-users.php'
+      - 'assets/js/admin.js'
+      - 'admin/admin-organisers-organiser-profiles.html'
+      - 'tests/admin-session-policy-test.php'
+      - '.github/workflows/admin-account-security.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  admin-account-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: PHP syntax checks
+        run: |
+          php -l admin-auth.php
+          for f in admin-session-policy admin-session-guard admin-user-directory admin-leader-details admin-leader-actions admin-organiser-profiles admin-test-users; do php -l "api/$f.php" || exit 1; done
+          php -l tests/admin-session-policy-test.php
+      - name: Verify policy and denied API requests
+        run: php tests/admin-session-policy-test.php
+      - name: Check admin JavaScript syntax
+        run: node --check assets/js/admin.js
