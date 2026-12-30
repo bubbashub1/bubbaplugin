@@ -8,10 +8,21 @@ if (($argv[1]??'')==='child') {
     $dir=$argv[2];$proof=$argv[3];$route=$argv[4];
     ini_set('session.save_path',$dir);
     $_SERVER['DOCUMENT_ROOT']=$dir.'/test-site';
-    $_SERVER['REQUEST_METHOD']=$route==='leader-listing-import'?'POST':'GET';
+    $_SERVER['REQUEST_METHOD']=str_starts_with($route,'leader-listing-import')?'POST':'GET';
+    $_SERVER['HTTP_HOST']='stage.example.test';
+    $_SERVER['HTTP_ORIGIN']='https://stage.example.test';
+    $_SERVER['HTTP_SEC_FETCH_SITE']='same-origin';
+    if($route==='my-hub-avatar') $_GET=['view'=>'child_avatar','id'=>'1'];
+    if($route==='leader-listing-import-admin-expired'){
+        session_name('BUBBAHUB_ADMINSESSID');session_start();
+        $_SESSION=['bh_admin_authenticated'=>true,'bh_admin_last_activity'=>time()-1801];
+        $_COOKIE['BUBBAHUB_ADMINSESSID']=session_id();
+        session_write_close();session_id('');$_SESSION=[];
+    }
     session_name(BH_CUSTOMER_SESSION_NAME);session_start();
     $_SESSION=['bh_user_id'=>1,'bh_family_authenticated'=>true,'bh_csrf'=>'synthetic'];
     if ($proof!=='legacy') $_SESSION['bh_customer_proof']=$proof;
+    if(str_starts_with($route,'leader-listing-import-admin-')) $_SESSION=[];
     if($route==='guard'){
         bh_customer_session_guard();
         echo json_encode(['ok'=>true,'id'=>$_SESSION['bh_user_id']]);exit;
@@ -20,7 +31,8 @@ if (($argv[1]??'')==='child') {
         bh_customer_session_guard(false);
         echo json_encode(['ok'=>true,'cleared'=>!isset($_SESSION['bh_user_id']) && !isset($_SESSION['bh_customer_proof'])]);exit;
     }
-    $routes=['profile','my-hub','leader-portal','volunteer-dashboard','claim-listing','planner','leader-listing-import','stripe-checkout','leader-portal-check','preferences','support'];
+    $route=match($route){'my-hub-avatar'=>'my-hub','leader-listing-import-admin-expired','leader-listing-import-admin-missing'=>'leader-listing-import',default=>$route};
+    $routes=['profile','my-hub','leader-faqs','leader-portal','volunteer-dashboard','claim-listing','planner','leader-listing-import','stripe-checkout','leader-portal-check','preferences','support'];
     if(!in_array($route,$routes,true))throw new RuntimeException('Unexpected route');
     require __DIR__.'/../api/'.$route.'.php';exit;
 }
@@ -66,11 +78,13 @@ try {
     check(!bh_customer_session_matches($loggedIn,$current),'first device proof revoked by reset');
     check(!bh_customer_session_matches($loggedIn,$current),'second device with old proof revoked');
     check(bh_customer_session_matches(['bh_user_id'=>2,'bh_customer_proof'=>$otherProof],bh_customer_account($db,2)),'other account unaffected');
-    foreach(['profile','my-hub','leader-portal','volunteer-dashboard','claim-listing','planner','leader-listing-import','stripe-checkout','leader-portal-check','preferences','support'] as $route){
+    foreach(['profile','my-hub','my-hub-avatar','leader-faqs','leader-portal','volunteer-dashboard','claim-listing','planner','leader-listing-import','stripe-checkout','leader-portal-check','preferences','support'] as $route){
         $d=child($dir,$proof,$route);
         check(($d['error']??'')==='session_revoked',$route.' rejects pre-reset session');
     }
     check(child($dir,'legacy','profile')['error']==='session_revoked','actual profile rejects unstamped session');
+    check(child($dir,'legacy','leader-listing-import-admin-missing')['error']==='admin_login_required','import rejects unauthenticated admin fallback');
+    check(child($dir,'legacy','leader-listing-import-admin-expired')['error']==='admin_session_expired','import rejects expired separate admin session');
     check(child($dir,$proof,'bootstrap')['cleared']===true,'auth bootstrap clears stale identity');
     $fresh=bh_customer_account_proof($current);
     check(child($dir,$fresh,'guard')['id']===1,'freshly authenticated session accepted');

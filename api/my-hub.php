@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 header('Content-Type: application/json; charset=utf-8');
-header('Cache-Control: no-store');
+header('Cache-Control: private, no-store');
 
 function bh_hub_json(int $status, array $data): never {
     http_response_code($status);
@@ -12,6 +12,7 @@ function bh_hub_json(int $status, array $data): never {
 
 try {
     require_once __DIR__ . '/db.php';
+    require_once __DIR__ . '/child-avatar-storage.php';
 
     $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
         || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
@@ -21,6 +22,10 @@ try {
     $adminOnly = !empty($_SESSION['bh_admin_authenticated']) && $userId < 1;
     if ($userId < 1 && !$adminOnly) {
         bh_hub_json(401, ['ok' => false, 'error' => 'login_required', 'message' => 'Please sign in to use My Hub.']);
+    }
+
+    if ($adminOnly && ($_GET['view'] ?? '') === 'child_avatar') {
+        bh_hub_json(401, ['ok' => false, 'error' => 'login_required']);
     }
 
     if ($adminOnly && $_SERVER['REQUEST_METHOD'] === 'GET') {
@@ -41,6 +46,39 @@ try {
     }
 
     $db = bh_mysql();
+
+    $userStmt = $db->prepare("SELECT id,email,role,status FROM bh_users WHERE id=? LIMIT 1");
+    $userStmt->execute([$userId]);
+    $user = $userStmt->fetch();
+    if (!$user || ($user['status'] ?? '') !== 'active') {
+        bh_hub_json(401, ['ok' => false, 'error' => 'login_required']);
+    }
+
+    if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($_GET['view'] ?? '') === 'child_avatar') {
+        $childId = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($childId === false) bh_hub_json(404, ['ok' => false, 'error' => 'avatar_not_found']);
+        $stmt = $db->prepare("SELECT photo_path FROM bh_children WHERE id=? AND user_id=? LIMIT 1");
+        $stmt->execute([$childId, $userId]);
+        $stored = $stmt->fetchColumn();
+        $file = bh_hub_child_avatar_file((int)$childId, is_string($stored) ? $stored : null);
+        if ($file === null) bh_hub_json(404, ['ok' => false, 'error' => 'avatar_not_found']);
+        $mime = (new finfo(FILEINFO_MIME_TYPE))->file($file);
+        $allowed = ['jpg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'];
+        if ($mime !== ($allowed[pathinfo($file, PATHINFO_EXTENSION)] ?? null)) {
+            bh_hub_json(404, ['ok' => false, 'error' => 'avatar_not_found']);
+        }
+        $stream = @fopen($file, 'rb');
+        if ($stream === false) bh_hub_json(404, ['ok' => false, 'error' => 'avatar_not_found']);
+        session_write_close();
+        header('Content-Type: ' . $mime);
+        header('Cache-Control: private, no-store, max-age=0');
+        header('X-Content-Type-Options: nosniff');
+        header('Vary: Cookie');
+        header('Cross-Origin-Resource-Policy: same-origin');
+        fpassthru($stream);
+        fclose($stream);
+        exit;
+    }
 
     // Self-heal the small account tables on older deployments. The app must not
     // return a PHP 500 simply because the DB schema was created before My Hub.
@@ -87,13 +125,6 @@ try {
     ] as [$table,$column,$definition]) {
         $ensureColumn($db, $table, $column, $definition);
     }
-    $userStmt = $db->prepare("SELECT id,email,role,status FROM bh_users WHERE id=? LIMIT 1");
-    $userStmt->execute([$userId]);
-    $user = $userStmt->fetch();
-    if (!$user || ($user['status'] ?? '') !== 'active') {
-        bh_hub_json(401, ['ok' => false, 'error' => 'login_required']);
-    }
-
     if (!isset($_SESSION['bh_csrf'])) {
         $_SESSION['bh_csrf'] = bin2hex(random_bytes(24));
     }
@@ -109,7 +140,7 @@ try {
         if (($_GET['view'] ?? '') === 'family') {
             $stmt = $db->prepare("SELECT id,name,gender,photo_path,date_of_birth,nap_pattern,nap_morning_start,nap_morning_end,nap_afternoon_start,nap_afternoon_end,support_needs,created_at,updated_at FROM bh_children WHERE user_id=? ORDER BY date_of_birth IS NULL,date_of_birth,name");
             $stmt->execute([$userId]);
-            $children = $stmt->fetchAll();
+            $children = bh_hub_child_avatar_urls($stmt->fetchAll());
             foreach ($children as &$child) { $child['support_needs'] = json_decode((string)($child['support_needs'] ?? '[]'), true) ?: []; }
             unset($child);
 
@@ -129,7 +160,7 @@ try {
         $children = [];
         $stmt = $db->prepare("SELECT id,name,gender,photo_path,date_of_birth,nap_pattern,nap_morning_start,nap_morning_end,nap_afternoon_start,nap_afternoon_end,support_needs,created_at,updated_at FROM bh_children WHERE user_id=? ORDER BY date_of_birth IS NULL,date_of_birth,name");
         $stmt->execute([$userId]);
-        $children = $stmt->fetchAll();
+        $children = bh_hub_child_avatar_urls($stmt->fetchAll());
         foreach ($children as &$child) { $child['support_needs'] = json_decode((string)($child['support_needs'] ?? '[]'), true) ?: []; }
         unset($child);
 
@@ -213,29 +244,48 @@ try {
             bh_hub_json(422, ['ok' => false, 'error' => 'avatar_type_not_allowed', 'message' => 'Please upload a JPG, PNG or WebP image.']);
         }
 
-        $root = dirname(__DIR__);
-        $dir = $root . '/uploads/children';
-        if (!is_dir($dir) && !mkdir($dir, 0755, true)) {
-            bh_hub_json(500, ['ok' => false, 'error' => 'avatar_storage_unavailable']);
+        $dir = bh_hub_child_avatar_dir();
+        // Fail closed if the deployment has not installed the directory access guard.
+        if ($dir === null || !is_file($dir . '/.htaccess')) {
+            bh_hub_json(503, ['ok' => false, 'error' => 'avatar_storage_unavailable']);
         }
         $filename = 'child-' . $childId . '-' . bin2hex(random_bytes(8)) . '.' . $allowed[$mime];
         $destination = $dir . '/' . $filename;
-        if (!move_uploaded_file($tmp, $destination)) {
-            bh_hub_json(500, ['ok' => false, 'error' => 'avatar_upload_failed']);
+        $storedPath = 'uploads/children/' . $filename;
+
+        $db->beginTransaction();
+        $moved = false;
+        $commitAttempted = false;
+        try {
+            // Serialize replacements/deletion of the same owned child, even across sessions.
+            $oldStmt = $db->prepare("SELECT photo_path FROM bh_children WHERE id=? AND user_id=? FOR UPDATE");
+            $oldStmt->execute([$childId, $userId]);
+            $row = $oldStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$row) {
+                $db->rollBack();
+                bh_hub_json(404, ['ok' => false, 'error' => 'child_not_found']);
+            }
+            $oldPath = (string)($row['photo_path'] ?? '');
+            if (file_exists($destination) || !move_uploaded_file($tmp, $destination)) {
+                $db->rollBack();
+                bh_hub_json(500, ['ok' => false, 'error' => 'avatar_upload_failed']);
+            }
+            $moved = true;
+            $stmt = $db->prepare("UPDATE bh_children SET photo_path=? WHERE id=? AND user_id=?");
+            $stmt->execute([$storedPath, $childId, $userId]);
+            if ($stmt->rowCount() !== 1) throw new RuntimeException('Avatar update failed');
+            $commitAttempted = true;
+            $db->commit();
+        } catch (Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            // If commit outcome is uncertain, retain the protected file for reconciliation.
+            if ($moved && !$commitAttempted) bh_hub_child_avatar_cleanup($childId, $storedPath);
+            throw $e;
         }
 
-        $publicPath = 'uploads/children/' . $filename;
-        $oldStmt = $db->prepare("SELECT photo_path FROM bh_children WHERE id=? AND user_id=? LIMIT 1");
-        $oldStmt->execute([$childId, $userId]);
-        $oldPath = (string)($oldStmt->fetchColumn() ?: '');
-        $stmt = $db->prepare("UPDATE bh_children SET photo_path=? WHERE id=? AND user_id=?");
-        $stmt->execute([$publicPath, $childId, $userId]);
-
-        if ($oldPath && strpos($oldPath, 'uploads/children/') === 0) {
-            $oldFile = $root . '/' . ltrim($oldPath, '/');
-            if (is_file($oldFile)) @unlink($oldFile);
-        }
-        bh_hub_json(200, ['ok' => true, 'photo_path' => $publicPath]);
+        $cleaned = bh_hub_child_avatar_cleanup($childId, $oldPath);
+        bh_hub_json(200, ['ok' => true, 'photo_path' => '/api/my-hub.php?view=child_avatar&id=' . $childId,
+            'photo_cleanup_pending' => !$cleaned]);
     }
 
     $body = json_decode((string)file_get_contents('php://input'), true);
@@ -328,9 +378,25 @@ try {
 
     if ($action === 'delete_child') {
         $id = (int)($body['id'] ?? 0);
-        $stmt = $db->prepare("DELETE FROM bh_children WHERE id=? AND user_id=?");
-        $stmt->execute([$id,$userId]);
-        bh_hub_json(200, ['ok' => true]);
+        $db->beginTransaction();
+        try {
+            $stmt = $db->prepare("SELECT photo_path FROM bh_children WHERE id=? AND user_id=? FOR UPDATE");
+            $stmt->execute([$id,$userId]);
+            $row = $stmt->fetch(PDO::FETCH_ASSOC);
+            if (!$row) {
+                $db->rollBack();
+                bh_hub_json(404, ['ok' => false, 'error' => 'child_not_found']);
+            }
+            $stmt = $db->prepare("DELETE FROM bh_children WHERE id=? AND user_id=?");
+            $stmt->execute([$id,$userId]);
+            if ($stmt->rowCount() !== 1) throw new RuntimeException('Child deletion failed');
+            $db->commit();
+        } catch (Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            throw $e;
+        }
+        $cleaned = bh_hub_child_avatar_cleanup($id, (string)($row['photo_path'] ?? ''));
+        bh_hub_json(200, ['ok' => true, 'photo_cleanup_pending' => !$cleaned]);
     }
 
     if ($action === 'save_bump') {
@@ -393,7 +459,8 @@ try {
 
     bh_hub_json(400, ['ok' => false, 'error' => 'unknown_action']);
 } catch (Throwable $e) {
-    error_log('Bubba Hub My Hub API failed: ' . $e->getMessage());
+    // Exception messages can contain family data or database connection details.
+    error_log('Bubba Hub My Hub API failed');
     bh_hub_json(500, ['ok' => false, 'error' => 'my_hub_error', 'message' => 'My Hub is temporarily unavailable. Please try again.']);
 }
 ?>

@@ -10,6 +10,11 @@ add_action('init', function () {
         'public'=>false,'show_ui'=>true,'show_in_menu'=>'bubba-hub',
         'supports'=>['title','editor','thumbnail','page-attributes'],
         'capability_type'=>'post','map_meta_cap'=>true,
+        'capabilities'=>array_fill_keys([
+            'edit_posts','edit_others_posts','publish_posts','read_private_posts',
+            'delete_posts','delete_private_posts','delete_published_posts',
+            'delete_others_posts','edit_private_posts','edit_published_posts','create_posts',
+        ], 'manage_options'),
         'show_in_rest'=>false,
     ]);
     register_post_meta('bh_team_profile','bh_team_role',['type'=>'string','single'=>true,'show_in_rest'=>false,'sanitize_callback'=>'sanitize_text_field']);
@@ -29,7 +34,7 @@ add_action('add_meta_boxes_bh_team_profile',function(){
     },'bh_team_profile','normal','high');
 });
 add_action('save_post_bh_team_profile',function($id){
-    if(!isset($_POST['bh_team_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['bh_team_nonce'])),'bh_team_save') || (defined('DOING_AUTOSAVE') && DOING_AUTOSAVE) || !current_user_can('edit_post',$id)) return;
+    if(!isset($_POST['bh_team_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['bh_team_nonce'])),'bh_team_save') || (defined('DOING_AUTOSAVE') && DOING_AUTOSAVE) || !current_user_can('manage_options') || !current_user_can('edit_post',$id)) return;
     update_post_meta($id,'bh_team_role',sanitize_text_field(wp_unslash($_POST['bh_team_role']??'')));
     update_post_meta($id,'bh_team_area',sanitize_text_field(wp_unslash($_POST['bh_team_area']??'')));
     update_post_meta($id,'bh_team_consent',isset($_POST['bh_team_consent'])?'1':'0');
