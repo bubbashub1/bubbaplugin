@@ -94,11 +94,11 @@ try {
                 'privateKey' => $config['private']
             ]
         ];
-        $webPush = new Minishlink\\WebPush\\WebPush($auth);
+        $webPush = new \Minishlink\WebPush\WebPush($auth);
         $sent = 0; $failed = 0; $expired = 0;
         foreach ($subscriptions as $sub) {
             try {
-                $subscription = Minishlink\\WebPush\\Subscription::create([
+                $subscription = \Minishlink\WebPush\Subscription::create([
                     'endpoint' => $sub['endpoint'],
                     'keys' => ['p256dh'=>$sub['p256dh'], 'auth'=>$sub['auth']],
                     'contentEncoding' => $sub['content_encoding'] ?: 'aes128gcm'
