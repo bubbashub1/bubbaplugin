@@ -16,6 +16,19 @@ permissions:
 jobs:
   php-lint:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: listing_checker_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -24,42 +37,224 @@ jobs:
         with:
           php-version: '8.2'
           coverage: none
+      - name: Test six-sector Directory navigation
+        run: node tests/directory-sector-test.js
+      - name: Check individual editor panel JavaScript syntax
+        run: node --check assets/js/admin-listing-health-one.js
       - name: Lint Listing Checker PHP
         run: |
           set -eu
           for file in \
             api/admin-listing-checker-settings.php \
+            api/admin-listing-checker-run-one.php \
+            api/admin-session-guard.php \
+            tests/listing-health-one-worker-test.php \
+            tests/staging-db-isolation-test.php \
+            api/db.php \
+            api/admin-listing-schema-diagnostic.php \
+            api/lib/listing-directory-schema.php \
+            api/lib/public-activity-layout.php \
+            api/activities.php \
+            tests/public-activities-layout-test.php \
+            api/lib/listing-directory-write.php \
+            api/lib/listing-research-targets.php \
+            tests/listing-directory-write-test.php \
+            tests/listing-directory-schema-test.php \
             api/admin-listing-health.php \
             api/admin-listing-review.php \
             api/listing-checker-health-cron.php \
             api/listing-checker-discovery-cron.php \
             api/listing-checker-research-cron.php \
-            api/listing-checker-preflight.php
+            api/listing-checker-preflight.php \
+            api/lib/safe-fetch.php \
+            api/lib/research-evidence.php \
+            api/lib/research-ai.php \
+            api/lib/discovery.php \
+            api/lib/listing-discovery-identity.php \
+            api/lib/discovery-evidence.php \
+            tests/listing-discovery-test.php \
+            tests/listing-safe-fetch-test.php \
+            tests/listing-research-evidence-test.php \
+            api/listing-checker-monitor-cron.php \
+            api/lib/listing-activity-evidence.php \
+            api/lib/listing-content-monitor.php \
+            api/lib/listing-review-filters.php \
+            api/lib/listing-review-version.php \
+            api/lib/venue-listing-assignment.php \
+            api/admin-location-manage.php \
+            api/admin-activities.php \
+            tests/venue-listing-assignment-test.php \
+            tests/listing-content-monitor-test.php \
+            tests/listing-activity-evidence-test.php \
+            api/lib/listing-checker-cycle.php \
+            api/lib/listing-research-approval.php \
+            tests/listing-checker-cycle-test.php \
+            tests/listing-research-approval-test.php \
+            tests/listing-research-ai-test.php
           do
             php -l "$file"
           done
+      - name: Test staging database fallback protection without a database connection
+        run: php tests/staging-db-isolation-test.php
+      - name: Test Discovery query planning and URL normalisation
+        run: php tests/listing-discovery-test.php
+      - name: Test safe fetch IP and URL validation
+        run: php tests/listing-safe-fetch-test.php
+      - name: Test research evidence matching and confidence
+        run: php tests/listing-research-evidence-test.php
+      - name: Test AI evidence validation without external API calls
+        run: php tests/listing-research-ai-test.php
+      - name: Test daily schedule and independent field research
+        env:
+          LISTING_CHECKER_TEST_MYSQL: "1"
+        run: php tests/listing-checker-cycle-test.php
+      - name: Test one-target health worker on disposable MySQL
+        env:
+          LISTING_CHECKER_TEST_MYSQL: "1"
+          MYSQL_PWD: root
+        run: |
+          mysql -h 127.0.0.1 -P 3306 -u root -e "CREATE DATABASE listing_checker_manual_test"
+          mysql -h 127.0.0.1 -P 3306 -u root listing_checker_manual_test < database/listing-checker-schema.sql
+          php tests/listing-health-one-worker-test.php
+      - name: Test admin approval allowlist and non-overwrite rules
+        run: php tests/listing-research-approval-test.php
+      - name: Test ongoing activity evidence without web requests
+        run: php tests/listing-activity-evidence-test.php
+      - name: Test existing-source content changes and selected stale-safe replacement on disposable MySQL
+        env:
+          LISTING_CHECKER_TEST_MYSQL: "1"
+          MYSQL_PWD: root
+        run: |
+          mysql -h 127.0.0.1 -P 3306 -u root -e "CREATE DATABASE listing_checker_content_test"
+          mysql -h 127.0.0.1 -P 3306 -u root listing_checker_content_test < database/listing-checker-schema.sql
+          php tests/listing-content-monitor-test.php
+      - name: Test public activities API across legacy and modern directory relationships
+        env:
+          LISTING_CHECKER_TEST_MYSQL: "1"
+          MYSQL_PWD: root
+        run: |
+          mysql -h 127.0.0.1 -P 3306 -u root -e "CREATE DATABASE listing_checker_public_test"
+          php tests/public-activities-layout-test.php
+      - name: Test venue assignments and stale review versions on disposable MySQL
+        env:
+          LISTING_CHECKER_TEST_MYSQL: "1"
+          MYSQL_PWD: root
+        run: |
+          mysql -h 127.0.0.1 -P 3306 -u root -e "CREATE DATABASE listing_checker_venue_test"
+          php tests/venue-listing-assignment-test.php
+          node --check assets/js/admin-venue-assignment.js
+      - name: Test existing directory relationships on disposable MySQL
+        env:
+          LISTING_CHECKER_TEST_MYSQL: "1"
+          MYSQL_PWD: root
+        run: php tests/listing-directory-schema-test.php
+      - name: Test private draft, timetable, related fields and discovery archive on disposable MySQL
+        env:
+          LISTING_CHECKER_TEST_MYSQL: "1"
+          MYSQL_PWD: root
+        run: |
+          mysql -h 127.0.0.1 -P 3306 -u root -e "CREATE DATABASE listing_checker_write_test"
+          php tests/listing-directory-write-test.php
+      - name: Test existing-installation research migration
+        env:
+          MYSQL_PWD: root
+        run: |
+          set -euo pipefail
+          mysql --host=127.0.0.1 --user=root listing_checker_test < database/listing-checker-schema.sql
+          # Recreate the pre-Research schema found on existing installations.
+          mysql --host=127.0.0.1 --user=root listing_checker_test -e "
+            ALTER TABLE bh_listing_check_runs MODIFY COLUMN check_type ENUM('health','discovery') NOT NULL;
+            ALTER TABLE bh_listing_check_findings MODIFY COLUMN check_type ENUM('health','discovery') NOT NULL;
+            UPDATE bh_listing_checker_settings SET setting_value='1' WHERE setting_key IN ('health_enabled','discovery_enabled');
+            DELETE FROM bh_listing_checker_settings WHERE setting_key IN ('research_enabled','research_paused','research_run_now','research_batch_size','research_ai_enabled');
+            INSERT INTO bh_listing_check_runs(check_type,status) VALUES ('health','completed'),('discovery','completed');
+            INSERT INTO bh_listing_check_findings(check_type,finding_type) VALUES ('health','legacy_health'),('discovery','legacy_discovery');
+          "
+          mysql --host=127.0.0.1 --user=root listing_checker_test < database/migrations/20261227_listing_checker_research_type.sql
+          mysql --host=127.0.0.1 --user=root listing_checker_test < database/migrations/20261227_listing_checker_ai_settings.sql
+          # Reapplying both migrations must be harmless.
+          mysql --host=127.0.0.1 --user=root listing_checker_test < database/migrations/20261227_listing_checker_research_type.sql
+          mysql --host=127.0.0.1 --user=root listing_checker_test < database/migrations/20261227_listing_checker_ai_settings.sql
+          run_types="$(mysql --host=127.0.0.1 --user=root listing_checker_test --batch --skip-column-names -e "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='listing_checker_test' AND TABLE_NAME='bh_listing_check_runs' AND COLUMN_NAME='check_type'")"
+          finding_types="$(mysql --host=127.0.0.1 --user=root listing_checker_test --batch --skip-column-names -e "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='listing_checker_test' AND TABLE_NAME='bh_listing_check_findings' AND COLUMN_NAME='check_type'")"
+          test "$run_types" = "enum('health','discovery','research')"
+          test "$finding_types" = "enum('health','discovery','research')"
+          test "$(mysql --host=127.0.0.1 --user=root listing_checker_test --batch --skip-column-names -e "SELECT COUNT(*) FROM bh_listing_check_runs")" = "2"
+          test "$(mysql --host=127.0.0.1 --user=root listing_checker_test --batch --skip-column-names -e "SELECT COUNT(*) FROM bh_listing_check_findings")" = "2"
+          settings="$(mysql --host=127.0.0.1 --user=root listing_checker_test --batch --skip-column-names -e "SELECT CONCAT_WS(',', (SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='health_enabled'), (SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='discovery_enabled'), (SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='research_enabled'), (SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='research_paused'), (SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='research_run_now'), (SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='research_batch_size'))")"
+          test "$settings" = "1,1,0,0,0,10"
+          test "$(mysql --host=127.0.0.1 --user=root listing_checker_test --batch --skip-column-names -e "SELECT setting_value FROM bh_listing_checker_settings WHERE setting_key='research_ai_enabled'")" = "0"
       - name: Verify critical security guards
         shell: bash
         run: |
           set -euo pipefail
-          grep -q "bh_admin_authenticated" api/admin-listing-checker-settings.php
+          # Check the shared guard behavior instead of requiring an obsolete inline flag.
+          php tests/admin-session-policy-test.php
+          for endpoint in api/admin-listing-checker-settings.php api/admin-listing-review.php api/admin-listing-health.php api/admin-listing-schema-diagnostic.php api/admin-listing-checker-run-one.php api/admin-activities.php api/admin-import-export.php api/admin-listing-check.php api/admin-location-manage.php; do
+            grep -q "admin-session-guard.php" "$endpoint"
+          done
+          grep -q "HTTP_ORIGIN" api/admin-listing-checker-run-one.php
+          grep -q "hash_equals" api/admin-listing-checker-run-one.php
+          grep -q "CONTENT_LENGTH" api/admin-listing-checker-run-one.php
+          grep -q "GET_LOCK('bh_listing_checker_health',0)" api/admin-listing-checker-run-one.php
+          grep -q "admin-listing-health-one.js" admin/admin-activities-add-listing.html
           grep -q "hash_equals" api/admin-listing-checker-settings.php
           grep -q "HTTP_ORIGIN" api/admin-listing-checker-settings.php
           grep -q "CONTENT_LENGTH" api/admin-listing-checker-settings.php
-          grep -q "bh_admin_authenticated" api/admin-listing-review.php
+          grep -q "Search quer" admin/admin-listing-review.html
+          grep -q "query_variant" admin/admin-listing-review.html
+          grep -q "Website evidence check" admin/admin-listing-review.html
+          grep -q "verification_requests_made" api/listing-checker-discovery-cron.php
+          grep -q "runtime_budget_exhausted" api/listing-checker-discovery-cron.php
           grep -q "hash_equals" api/admin-listing-review.php
           grep -q "HTTP_ORIGIN" api/admin-listing-review.php
           grep -q "CONTENT_LENGTH" api/admin-listing-review.php
           grep -q "PHP_SAPI !== 'cli'" api/listing-checker-health-cron.php
           grep -q "PHP_SAPI !== 'cli'" api/listing-checker-discovery-cron.php
           grep -q "PHP_SAPI !== 'cli'" api/listing-checker-research-cron.php
+          grep -q "bh_safe_https_fetch" api/listing-checker-research-cron.php
+          grep -q "bh_research_page_matches_identity" api/listing-checker-research-cron.php
+          grep -q "bh_research_build_queries" api/listing-checker-research-cron.php
+          grep -q "bh_research_extract_page_evidence" api/listing-checker-research-cron.php
+          grep -q "bh_research_normalise_https_link" api/listing-checker-research-cron.php
+          grep -q "search_requests" api/listing-checker-research-cron.php
+          grep -q "pages_matching_identity" api/listing-checker-research-cron.php
+          grep -q "bh_research_ai_analyse" api/listing-checker-research-cron.php
+          grep -q "research_ai_enabled" api/listing-checker-research-cron.php
+          grep -q "getenv('OPENAI_API_KEY')" api/lib/research-ai.php
+          grep -q "bh_research_ai_validate_suggestions" api/lib/research-ai.php
+          ! grep -q "UPDATE bh_activities" api/lib/research-ai.php
+          grep -q "bh_research_host_matches_identity" api/listing-checker-research-cron.php
+          grep -q "confidence.*source_type" api/listing-checker-research-cron.php
+          grep -q "bh_discovery_build_queries" api/listing-checker-discovery-cron.php
+          grep -q "bh_discovery_unwrap_search_url" api/listing-checker-discovery-cron.php
+          grep -q "bh_discovery_extract_page_evidence" api/listing-checker-discovery-cron.php
+          grep -Fq 'searchRequestsMade>=$searchRequestLimit' api/listing-checker-discovery-cron.php
+          grep -q "bh_safe_https_fetch" api/listing-checker-discovery-cron.php
+          grep -q "lib/safe-fetch.php" api/listing-checker-discovery-cron.php
+          ! grep -q "curl_init" api/listing-checker-discovery-cron.php
+          grep -q "CURLOPT_RESOLVE" api/lib/safe-fetch.php
+          grep -q "FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE" api/lib/safe-fetch.php
+          grep -q "CURLOPT_FOLLOWLOCATION => false" api/lib/safe-fetch.php
           grep -q "preg_replace" api/listing-checker-research-cron.php
-          grep -q "Bubba" api/listing-checker-research-cron.php
+          grep -q "Bubba" api/lib/research-evidence.php
           grep -q "suggested_fields" api/listing-checker-research-cron.php
+          grep -q "evidence_quote" api/listing-checker-research-cron.php
+          grep -q "Page evidence:" admin/admin-listing-review.html
+          grep -Fq "finding_type='auto_research_suggestions' AND review_status IN('new','follow_up')" api/listing-checker-research-cron.php
           ! grep -q "UPDATE bh_activities" api/listing-checker-research-cron.php
           grep -q "auto_research_suggestions" api/listing-checker-research-cron.php
           grep -q "No listing data was changed" api/listing-checker-research-cron.php
           grep -q "PHP_SAPI !== 'cli'" api/listing-checker-preflight.php
+          grep -q "PHP_SAPI !== 'cli'" api/listing-checker-monitor-cron.php
+          grep -q "bh_listing_content_record" api/listing-checker-monitor-cron.php
+          ! grep -q "bh_listing_content_approve" api/listing-checker-monitor-cron.php
+          grep -q "apply_content_change" api/admin-listing-review.php
+          grep -q "data-content-confirm" admin/admin-listing-review.html
+          grep -q "source_content_observation" api/admin-listing-review.php
+          grep -q "source_content_observation" api/lib/listing-review-filters.php
+          ! grep -q "UPDATE bh_activities" api/listing-checker-monitor-cron.php
+          ! grep -q "DELETE FROM bh_activities" api/listing-checker-monitor-cron.php
           grep -q "GET_LOCK" api/listing-checker-health-cron.php
           grep -q "GET_LOCK" api/listing-checker-discovery-cron.php
           ! grep -q "CURLOPT_FOLLOWLOCATION=>true" api/listing-checker-discovery-cron.php

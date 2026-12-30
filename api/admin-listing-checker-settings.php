@@ -6,18 +6,7 @@ header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
 header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
-ini_set('session.use_strict_mode','1');
-ini_set('session.use_only_cookies','1');
-$secure=!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off';
-session_set_cookie_params(['lifetime'=>0,'path'=>'/','secure'=>$secure,'httponly'=>true,'samesite'=>'Lax']);
-session_name('BUBBAHUB_ADMINSESSID');
-session_start();
-function bh_lc_auth_reply(): never {
-  http_response_code(401);
-  echo json_encode(['ok'=>false,'error'=>'Admin login required.']);
-  exit;
-}
-if(empty($_SESSION['bh_admin_authenticated'])) bh_lc_auth_reply();
+require_once __DIR__.'/admin-session-guard.php';
 require_once __DIR__.'/db.php';
 
 function bh_lc_reply(int $status,array $payload): never {
@@ -56,12 +45,13 @@ try {
   $action=(string)($input['action']??'');
   if($action==='control') {
     $control=(string)($input['control']??'');
-    $allowed=['health_pause','health_resume','health_run_now','discovery_pause','discovery_resume','discovery_run_now','research_pause','research_resume','research_run_now'];
+    $allowed=['health_pause','health_resume','health_run_now','discovery_pause','discovery_resume','discovery_run_now','research_pause','research_resume','research_run_now','monitor_pause','monitor_resume','monitor_run_now'];
     if(!in_array($control,$allowed,true)) bh_lc_reply(422,['ok'=>false,'error'=>'Unknown worker control']);
     $map=[
       'health_pause'=>['health_paused','1'],'health_resume'=>['health_paused','0'],'health_run_now'=>['health_run_now','1'],
       'discovery_pause'=>['discovery_paused','1'],'discovery_resume'=>['discovery_paused','0'],'discovery_run_now'=>['discovery_run_now','1'],
-      'research_pause'=>['research_paused','1'],'research_resume'=>['research_paused','0'],'research_run_now'=>['research_run_now','1']
+      'research_pause'=>['research_paused','1'],'research_resume'=>['research_paused','0'],'research_run_now'=>['research_run_now','1'],
+      'monitor_pause'=>['monitor_paused','1'],'monitor_resume'=>['monitor_paused','0'],'monitor_run_now'=>['monitor_run_now','1']
     ];
     [$key,$value]=$map[$control];
     $stmt=$db->prepare('INSERT INTO bh_listing_checker_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)');
@@ -69,14 +59,14 @@ try {
     bh_lc_reply(200,['ok'=>true,'message'=>str_ends_with($control,'run_now')?'Manual run queued. It will run only when the worker is enabled, resumed and inside its allowed day/time window.':'Worker control saved.']);
   }
   if($action==='save_settings') {
-    $allowed=['health_enabled','discovery_enabled','research_enabled','interval_hours','preferred_start_time','window_start','window_end','active_days','timezone','batch_size','max_runtime_seconds','request_limit','stale_after_days'];
+    $allowed=['health_enabled','discovery_enabled','research_enabled','monitor_enabled','research_ai_enabled','interval_hours','preferred_start_time','window_start','window_end','active_days','timezone','research_batch_size','batch_size','max_runtime_seconds','request_limit','stale_after_days'];
     $values=$input['settings']??[];
     if(!is_array($values)) bh_lc_reply(422,['ok'=>false,'error'=>'Settings are invalid']);
     $validated=[];
     foreach($allowed as $key) {
       if(!array_key_exists($key,$values)) continue;
       $v=$values[$key];
-      if(in_array($key,['health_enabled','discovery_enabled','research_enabled'],true)) $v=$v?'1':'0';
+      if(in_array($key,['health_enabled','discovery_enabled','research_enabled','monitor_enabled','research_ai_enabled'],true)) $v=$v?'1':'0';
       elseif($key==='active_days') {
         if(!is_array($v)) bh_lc_reply(422,['ok'=>false,'error'=>'Select at least one active day']);
         $days=array_values(array_unique(array_filter(array_map('intval',$v),static fn($d)=>$d>=1&&$d<=7)));
@@ -88,7 +78,7 @@ try {
         if(!is_string($v)||!preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/',$v)) bh_lc_reply(422,['ok'=>false,'error'=>'Times must use 24-hour HH:MM format']);
       } else {
         $v=filter_var($v,FILTER_VALIDATE_INT);
-        $limits=['interval_hours'=>[1,24],'batch_size'=>[1,100],'max_runtime_seconds'=>[30,600],'request_limit'=>[1,200],'stale_after_days'=>[30,1095]];
+        $limits=['interval_hours'=>[1,24],'batch_size'=>[1,100],'research_batch_size'=>[1,100],'max_runtime_seconds'=>[30,600],'request_limit'=>[1,200],'stale_after_days'=>[30,1095]];
         [$min,$max]=$limits[$key];
         if($v===false||$v<$min||$v>$max) bh_lc_reply(422,['ok'=>false,'error'=>'One of the numeric settings is outside its allowed range']);
         $v=(string)$v;

@@ -13,17 +13,13 @@ register_shutdown_function(static function(): void {
 });
 if($_SERVER['REQUEST_METHOD']==='POST') ob_start();
 
-$secure=(!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off');
-if (session_status() !== PHP_SESSION_ACTIVE) {
-  ini_set('session.use_strict_mode', '1');
-  ini_set('session.use_only_cookies', '1');
-  session_name('BUBBAHUB_ADMINSESSID');
-  session_set_cookie_params(['lifetime'=>0,'path'=>'/','secure'=>$secure,'httponly'=>true,'samesite'=>'Lax']);
-  session_start();
+require_once __DIR__.'/admin-session-guard.php';
+$method=$_SERVER['REQUEST_METHOD']??'GET';
+if(!in_array($method,['GET','POST'],true)){
+    http_response_code(405);echo json_encode(['ok'=>false,'error'=>'method_not_allowed']);exit;
 }
-if(empty($_SESSION['bh_admin_authenticated'])){
-  http_response_code(401); header('Content-Type: application/json; charset=utf-8');
-  echo json_encode(['ok'=>false,'error'=>'Admin login required.']); exit;
+if($method==='POST'&&!bh_admin_same_origin($_SERVER,false)){
+    http_response_code(403);echo json_encode(['ok'=>false,'error'=>'invalid_request_origin']);exit;
 }
 try { require __DIR__.'/db.php'; $db=bh_mysql(); } catch (Throwable $e) { http_response_code(500); header('Content-Type: application/json; charset=utf-8'); echo json_encode(['ok'=>false,'error'=>'CSV database connection failed. Check server PHP logs.']); exit; }
 try{$q=$db->query("SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='bh_activities' AND COLUMN_NAME='featured'");if((int)$q->fetchColumn()===0)$db->exec("ALTER TABLE bh_activities ADD COLUMN featured TINYINT(1) NOT NULL DEFAULT 0 AFTER status");}catch(Throwable $ignored){}
@@ -153,7 +149,7 @@ if($_SERVER['REQUEST_METHOD']==='GET'){
     LEFT JOIN bh_organisers o ON o.id=a.organiser_id
     LEFT JOIN bh_venues v ON v.id=(SELECT v2.id FROM bh_venues v2 WHERE ($venueMatch) ORDER BY (TRIM(COALESCE(v2.venue_name,''))=''),v2.id LIMIT 1)
     ORDER BY a.id";
-  try{$activityRows=$db->query($sql);}catch(Throwable $e){http_response_code(500);header('Content-Type: application/json; charset=utf-8');echo json_encode(['ok'=>false,'error'=>'Could not export activities: '.$e->getMessage()]);exit;}
+  try{$activityRows=$db->query($sql);}catch(Throwable $e){error_log('Activity export failed: '.$e->getMessage());http_response_code(500);header('Content-Type: application/json; charset=utf-8');echo json_encode(['ok'=>false,'error'=>'Could not export activities. Please try again.']);exit;}
 
   $tagTable=table_name($db,['bh_activity_tags']);
   $imageTable=table_name($db,['bh_activity_images']);
@@ -399,7 +395,7 @@ foreach($rows as $idx=>$row){
     }
     }
     optional_activity_fields($db,$row,$id);if(!$existing || (array_key_exists('tags',$row)&&$tags!==''))import_tags($db,$id,$tags);if(!$existing || ($_POST['replace_gallery']??'')==='1')import_images($db,$id,$row);$db->commit();if($existing)$updated++;else$created++;
-  }catch(Throwable $e){if($db->inTransaction())$db->rollBack();$failed++;if(count($errors)<20)$errors[]='Row '.$line.': '.$e->getMessage();}
+  }catch(Throwable $e){if($db->inTransaction())$db->rollBack();$failed++;error_log('Activity import row '.$line.': '.$e->getMessage());if(count($errors)<20)$errors[]='Row '.$line.': Could not save activity.';}
 }
 header('Content-Type: application/json; charset=utf-8');
 echo json_encode(['ok'=>true,'rows'=>count($rows),'total_rows'=>$totalRows,'next_offset'=>$offset+count($rows),'has_more'=>($offset+count($rows)<$totalRows),'created'=>$created,'updated'=>$updated,'skipped'=>$skipped,'failed'=>$failed,'dry_run'=>(($_POST['dry_run']??'')==='1'),'errors'=>$errors],JSON_UNESCAPED_SLASHES);

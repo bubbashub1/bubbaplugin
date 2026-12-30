@@ -1,15 +1,19 @@
 <?php
 declare(strict_types=1);
-require_once __DIR__.'/db.php';
-if (session_status() !== PHP_SESSION_ACTIVE) {
-    session_name('BUBBAHUB_ADMINSESSID');
-    session_set_cookie_params(['lifetime'=>0,'path'=>'/','secure'=>!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off','httponly'=>true,'samesite'=>'Lax']);
-    session_start();
-}
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 function lc_out(int $code,array $data):never{http_response_code($code);echo json_encode($data,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);exit;}
-if(empty($_SESSION['bh_admin_authenticated']))lc_out(401,['ok'=>false,'error'=>'Admin login required.']);
+require_once __DIR__.'/admin-session-guard.php';
+$method=$_SERVER['REQUEST_METHOD']??'GET';
+if(!in_array($method,['GET','POST'],true)){
+    http_response_code(405);echo json_encode(['ok'=>false,'error'=>'method_not_allowed']);exit;
+}
+if($method==='POST'&&!bh_admin_same_origin($_SERVER,false)){
+    http_response_code(403);echo json_encode(['ok'=>false,'error'=>'invalid_request_origin']);exit;
+}
+if($method==='POST'&&!bh_admin_json_request($_SERVER))lc_out(415,['ok'=>false,'error'=>'json_required']);
+require_once __DIR__.'/db.php';
+require_once __DIR__.'/lib/safe-fetch.php';
 try {
 $db=bh_mysql();
 $db->exec("CREATE TABLE IF NOT EXISTS bh_listing_check_results (
@@ -87,7 +91,7 @@ function lc_google(string $q,array $cfg):array{
  $key=(string)($cfg['google_search_api_key']??'');$cx=(string)($cfg['google_search_cx']??'');
  if($key===''||$cx==='')throw new RuntimeException('Google search is not configured. Add BH_GOOGLE_SEARCH_API_KEY and BH_GOOGLE_SEARCH_CX to wp-config.php.');
  $url='https://customsearch.googleapis.com/customsearch/v1?'.http_build_query(['key'=>$key,'cx'=>$cx,'q'=>$q,'num'=>10,'safe'=>'active']);
- $ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>15,CURLOPT_FOLLOWLOCATION=>true,CURLOPT_USERAGENT=>'Bubba Hub Listing Check/1.0']);$raw=curl_exec($ch);$http=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);curl_close($ch);
+ $ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>15,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_USERAGENT=>'Bubba Hub Listing Check/1.0']);$raw=curl_exec($ch);$http=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);curl_close($ch);
  if($raw===false)throw new RuntimeException('Google search request could not be completed.');
  if($http>=400){$gd=json_decode((string)$raw,true);$detail=(string)($gd['error']['message']??'');throw new RuntimeException('Google search request failed (HTTP '.$http.').'.($detail?' '.$detail:''));}
  $d=json_decode($raw,true);if(!is_array($d))return [];
@@ -95,8 +99,9 @@ function lc_google(string $q,array $cfg):array{
 }
 function lc_fetch(string $url):array{
  $url=lc_norm_url($url);if($url==='')return ['ok'=>false,'text'=>'','title'=>''];
- $ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>12,CURLOPT_FOLLOWLOCATION=>true,CURLOPT_MAXREDIRS=>4,CURLOPT_USERAGENT=>'Mozilla/5.0 (compatible; BubbaHubListingCheck/1.0)']);$raw=curl_exec($ch);$http=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);$final=(string)curl_getinfo($ch,CURLINFO_EFFECTIVE_URL);curl_close($ch);
- if($raw===false||$http>=400)return ['ok'=>false,'http'=>$http,'text'=>'','title'=>'','url'=>$final?:$url];
+ $raw=bh_safe_https_fetch($url,1048576);
+ if($raw==='')return ['ok'=>false,'http'=>null,'text'=>'','title'=>'','signals'=>[],'social'=>[],'url'=>$url];
+ $http=200;$final=$url;
  $title='';if(preg_match('/<title[^>]*>(.*?)<\/title>/is',$raw,$m))$title=trim(html_entity_decode(strip_tags($m[1]),ENT_QUOTES|ENT_HTML5,'UTF-8'));
  $text=preg_replace('/\s+/',' ',strip_tags($raw));$text=trim(html_entity_decode((string)$text,ENT_QUOTES|ENT_HTML5,'UTF-8'));
  $signals=[];
@@ -130,7 +135,9 @@ function lc_results(PDO $db):array{
 function lc_summary(array $rows):array{
  $s=['total'=>0,'changed'=>0,'missing'=>0,'new'=>0,'same'=>0];foreach($rows as $r){$s['total']++;if(isset($s[$r['status']]))$s[$r['status']]++;}return $s;
 }
-$input=json_decode((string)file_get_contents('php://input'),true);$action=(string)($input['action']??'results');
+$input=$method==='POST'?json_decode((string)file_get_contents('php://input'),true):['action'=>'results'];
+if(!is_array($input))lc_out(400,['ok'=>false,'error'=>'invalid_json']);
+$action=(string)($input['action']??'results');
 if($action==='results'){ $rows=lc_results($db);lc_out(200,['ok'=>true,'results'=>$rows,'summary'=>lc_summary($rows)]); }
 if($action==='dismiss'){ $id=(int)($input['id']??0);$q=$db->prepare("UPDATE bh_listing_check_results SET status='dismissed',reviewed_at=NOW() WHERE id=?");$q->execute([$id]);lc_out(200,['ok'=>true]); }
 if($action==='create_draft'){
@@ -192,5 +199,5 @@ try{
   }
  }
  $rows=lc_results($db);lc_out(200,['ok'=>true,'results'=>$rows,'summary'=>lc_summary($rows)]);
-}catch(Throwable $e){lc_out(500,['ok'=>false,'error'=>$e->getMessage()]);}
+}catch(Throwable $e){error_log('Admin listing check: '.$e->getMessage());lc_out(500,['ok'=>false,'error'=>'Listing check could not be completed. Please try again.']);}
 ?>

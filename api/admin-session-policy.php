@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/session-persistence.php';
 
 const BH_ADMIN_SESSION_NAME = 'BUBBAHUB_ADMINSESSID';
 const BH_ADMIN_IDLE_LIMIT = 1800;
@@ -24,14 +25,14 @@ function bh_admin_start_session(): bool {
     session_name(BH_ADMIN_SESSION_NAME);
     $secure = !empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off';
     session_set_cookie_params(['lifetime'=>0,'path'=>'/','secure'=>$secure,'httponly'=>true,'samesite'=>'Lax']);
-    return session_start() && session_name() === BH_ADMIN_SESSION_NAME;
+    return @session_start() && session_name() === BH_ADMIN_SESSION_NAME;
 }
 
 // This cookie is dedicated to admin authentication. Never clear a family cookie.
 function bh_admin_clear_session(): bool {
     if (session_status() === PHP_SESSION_ACTIVE && session_name() === BH_ADMIN_SESSION_NAME) {
         $_SESSION = [];
-        return session_regenerate_id(true);
+        return @session_regenerate_id(true);
     }
     return false;
 }

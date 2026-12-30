@@ -7,15 +7,44 @@ require_once __DIR__.'/../api/admin-session-policy.php';
 // temporary directory. Rejected requests must finish before connecting to DB.
 if (($argv[1]??'')==='child') {
     ini_set('session.save_path',$argv[2]);
-    session_name(($argv[3]??'')==='family'?'BUBBAHUBSESSID':BH_ADMIN_SESSION_NAME);
-    session_start();
-    $_SESSION=['bh_admin_authenticated'=>true,'bh_admin_last_activity'=>time()-((int)($argv[4]??0))];
-    $_SERVER['REQUEST_METHOD']='GET';
+    $type=$argv[3]??'';
+    if ($type==='persist-fail'||$type==='persist-ok') {
+        $handler=new class($type==='persist-ok') implements SessionHandlerInterface {
+            public function __construct(private bool $canWrite) {}
+            public function open(string $path,string $name):bool{return true;}
+            public function close():bool{return true;}
+            public function read(string $id):string|false{return '';}
+            public function write(string $id,string $data):bool{return $this->canWrite;}
+            public function destroy(string $id):bool{return true;}
+            public function gc(int $max_lifetime):int|false{return 0;}
+        };
+        session_set_save_handler($handler,true);
+        session_name(BH_ADMIN_SESSION_NAME);
+        session_start();
+        $_SESSION=['synthetic'=>'value'];
+        echo json_encode(['ok'=>bh_session_persist()]);exit;
+    }
+    if($type==='start-fail'){
+        ini_set('session.save_path',$argv[2].'/nonexistent');
+    }else{
+        session_name($type==='family'?'BUBBAHUBSESSID':BH_ADMIN_SESSION_NAME);
+        session_start();
+        $_SESSION=$type==='anonymous'?[]:['bh_admin_authenticated'=>true,'bh_admin_last_activity'=>time()-((int)($argv[4]??0))];
+    }
+    $_SERVER['REQUEST_METHOD']=$type==='cross-origin'?'POST':'GET';
+    $_SERVER['HTTP_HOST']='stage.example.test';
+    if($type==='cross-origin'){
+        $_SERVER['HTTP_ORIGIN']='https://other.example.test';
+        $_SERVER['HTTP_SEC_FETCH_SITE']='cross-site';
+    }
     if (($argv[5]??'')==='guard') {
         require __DIR__.'/../api/admin-session-guard.php';
         echo json_encode(['ok'=>true,'touched'=>$_SESSION['bh_admin_last_activity']>=time()-2]);exit;
     }
-    $routes=['directory'=>'admin-user-directory.php','details'=>'admin-leader-details.php','actions'=>'admin-leader-actions.php','profiles'=>'admin-organiser-profiles.php','tests'=>'admin-test-users.php'];
+    $routes=['directory'=>'admin-user-directory.php','details'=>'admin-leader-details.php','actions'=>'admin-leader-actions.php','profiles'=>'admin-organiser-profiles.php','tests'=>'admin-test-users.php',
+        'listing-settings'=>'admin-listing-checker-settings.php','listing-review'=>'admin-listing-review.php','listing-health'=>'admin-listing-health.php',
+        'listing-schema'=>'admin-listing-schema-diagnostic.php','listing-one'=>'admin-listing-checker-run-one.php','venues'=>'admin-location-manage.php',
+        'activities'=>'admin-activities.php','csv'=>'admin-import-export.php','legacy-check'=>'admin-listing-check.php'];
     $route=$routes[$argv[5]??'']??null;
     if (!$route) throw new RuntimeException('Unknown synthetic test route');
     require __DIR__.'/../api/'.$route;
@@ -55,9 +84,16 @@ function child(string $dir,string $type,int $age,string $route):array {
 }
 try {
     expect(child($dir,'admin',30,'guard')['touched']===true,'actual guard refreshes valid session');
-    foreach(['directory','details','actions','profiles','tests'] as $route) {
+    expect(child($dir,'persist-ok',0,'guard')['ok']===true,'session persistence accepts successful write');
+    expect(child($dir,'persist-fail',0,'guard')['ok']===false,'session persistence rejects failed write handler');
+    expect(child($dir,'start-fail',0,'guard')['error']==='admin_session_unavailable','session storage unavailable fails closed');
+    foreach(['directory','details','actions','profiles','tests','listing-settings','listing-review','listing-health','listing-schema','listing-one','venues','activities','csv','legacy-check'] as $route) {
         expect(child($dir,'admin',1801,$route)['error']==='admin_session_expired',$route.' rejects expired session before DB');
         expect(child($dir,'family',30,$route)['error']==='admin_login_required',$route.' rejects family session before DB');
+        expect(child($dir,'anonymous',0,$route)['error']==='admin_login_required',$route.' rejects anonymous session before DB');
+    }
+    foreach(['activities','csv','legacy-check'] as $route) {
+        expect(child($dir,'cross-origin',30,$route)['error']==='invalid_request_origin',$route.' rejects cross-origin POST before DB');
     }
 } finally {
     foreach(glob($dir.'/sess_*')?:[] as $file)unlink($file);

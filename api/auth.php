@@ -37,11 +37,6 @@ function bh_auth_session_debug(): array {
 
 function bh_auth_response(int $status, array $data): void {
     $data = array_merge($data, bh_auth_session_debug());
-    if (strtolower((string)($_SERVER['HTTP_HOST'] ?? '')) === 'staging.bubbahub.co.uk'
-        && (string)($_GET['debug_session'] ?? '') === '1'
-        && isset($GLOBALS['bh_auth_exception_debug'])) {
-        $data['exception_debug'] = $GLOBALS['bh_auth_exception_debug'];
-    }
     http_response_code($status);
     echo json_encode($data, JSON_UNESCAPED_SLASHES);
     exit;
@@ -369,9 +364,11 @@ function bh_check_account_context(array $user, string $ctx): void {
 function bh_prepare_auth_session(): void {
     if (!empty($_SESSION['bh_auth_session_prepared'])) return;
     if (!empty($_SESSION['bh_user_id']) || !empty($_SESSION['bh_admin_authenticated'])) return;
-    if (session_regenerate_id(true)) {
-        $_SESSION['bh_auth_session_prepared'] = true;
+    if (!@session_regenerate_id(true)) {
+        error_log('Authentication session rotation failed');
+        bh_auth_response(503, ['ok'=>false,'error'=>'session_unavailable','message'=>'Sign in is temporarily unavailable. Please try again.']);
     }
+    $_SESSION['bh_auth_session_prepared'] = true;
 }
 
 function bh_login_session(int $userId, string $ctx, ?array $expected = null): void {
@@ -397,7 +394,11 @@ function bh_login_session(int $userId, string $ctx, ?array $expected = null): vo
     // Persist the regenerated session before returning a successful login response.
     // This ensures the next same-origin request can read the authenticated session
     // immediately, rather than depending on PHP's shutdown-time session write.
-    $GLOBALS['bh_auth_session_write_close_ok'] = session_write_close();
+    $GLOBALS['bh_auth_session_write_close_ok'] = bh_session_persist();
+    if (!$GLOBALS['bh_auth_session_write_close_ok']) {
+        error_log('Authentication session persistence failed');
+        bh_auth_response(503, ['ok'=>false,'error'=>'session_unavailable','message'=>'Sign in is temporarily unavailable. Please try again.']);
+    }
 }
 
 function bh_ensure_social_table(PDO $db): void {
@@ -1346,17 +1347,7 @@ try {
 
     bh_auth_response(400, ['ok' => false, 'error' => 'unknown_action']);
 } catch (Throwable $e) {
-    error_log('Bubba Hub auth API error: '.get_class($e).' '.$e->getCode().' '.$e->getMessage());
-    // Expose exception diagnostics only on the staging host when explicitly requested.
-    // Never return internal exception details to production visitors.
-    if (strtolower((string)($_SERVER['HTTP_HOST'] ?? '')) === 'staging.bubbahub.co.uk'
-        && (string)($_GET['debug_session'] ?? '') === '1') {
-        $GLOBALS['bh_auth_exception_debug'] = [
-            'exception_class' => get_class($e),
-            'exception_code' => (string)$e->getCode(),
-            'exception_message' => mb_substr($e->getMessage(), 0, 240),
-            'failure_location' => basename($e->getFile()).':'.$e->getLine(),
-        ];
-    }
+    // Exception details must never be sent to the browser or include raw personal data in logs.
+    error_log('Bubba Hub auth API error: '.get_class($e).' '.$e->getCode());
     bh_auth_response(500, ['ok' => false, 'error' => 'auth_error', 'message' => 'Authentication is temporarily unavailable. Please try again.']);
 }

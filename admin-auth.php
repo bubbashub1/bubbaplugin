@@ -10,13 +10,20 @@ header('X-Content-Type-Options: nosniff');
 header('Pragma: no-cache');
 
 function respond(int $s, array $d): void {
+    if (session_status() === PHP_SESSION_ACTIVE && session_name() === BH_ADMIN_SESSION_NAME && !bh_session_persist()) {
+        error_log('Admin session persistence failed');
+        $s = 503;
+        $d = ['ok'=>false,'error'=>'admin_session_unavailable'];
+    }
     http_response_code($s);
     echo json_encode($d);
-    if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
     exit;
 }
 
-if (!$bhAdminStarted) respond(401, ['ok'=>false,'error'=>'Admin login required.']);
+if (!$bhAdminStarted) {
+    if (session_status() === PHP_SESSION_ACTIVE && session_name() !== BH_ADMIN_SESSION_NAME) respond(401, ['ok'=>false,'error'=>'admin_login_required']);
+    respond(503, ['ok'=>false,'error'=>'admin_session_unavailable']);
+}
 
 // Root deployment: resolve the server-only configuration without exposing it to the browser.
 $configCandidates = array_filter([
@@ -71,7 +78,7 @@ if ($a === 'logout') {
         respond(405, ['ok'=>false, 'error'=>'POST required']);
     }
     if (!bh_admin_same_origin($_SERVER, false)) respond(403, ['ok'=>false,'error'=>'Invalid request origin']);
-    bh_admin_clear_session();
+    if (!bh_admin_clear_session()) respond(503, ['ok'=>false,'error'=>'admin_session_unavailable']);
     respond(200, ['ok'=>true]);
 }
 
