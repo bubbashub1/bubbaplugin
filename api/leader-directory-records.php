@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');header('Cache-Control: no-store');header('X-Content-Type-Options: nosniff');
-ini_set('session.use_strict_mode','1');ini_set('session.use_only_cookies','1');if(session_status()!==PHP_SESSION_ACTIVE){session_name('BUBBAHUBSESSID');session_start();}
+ini_set('session.use_strict_mode','1');ini_set('session.use_only_cookies','1');require_once __DIR__.'/user-session-policy.php'; bh_customer_session_guard();
 function ldr(int $c,array $d):never{http_response_code($c);echo json_encode($d,JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);exit;}
 function ldt(PDO $db,string $t):bool{$q=$db->prepare("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?");$q->execute([$t]);return (int)$q->fetchColumn()>0;}
 $map=['business'=>['bh_directory_businesses',['title','category','summary','description','town','region','address','postcode','website_url','contact_email','contact_phone']],'childcare'=>['bh_directory_childcare',['title','category','summary','description','age_min','age_max','town','region','address','postcode','website_url','registration_body','registration_reference','verification_url','verified_on']],'place'=>['bh_directory_places',['title','category','summary','description','town','region','address','postcode','website_url','facilities']],'school_club'=>['bh_directory_school_clubs',['title','category','summary','description','age_min','age_max','school_name','collection_arrangements','days_times','holiday_provision','price_details','town','region','address','postcode','website_url','registration_details','verification_url','verified_on']]];

@@ -5,7 +5,7 @@ header('Cache-Control: no-store');
 function bhBlogReply(int $code,array $body):never{http_response_code($code);echo json_encode($body,JSON_UNESCAPED_SLASHES);exit;}
 try{
 require_once __DIR__.'/db.php';
-if(session_status()!==PHP_SESSION_ACTIVE){session_name('BUBBAHUBSESSID');session_start();}
+require_once __DIR__.'/user-session-policy.php'; bh_customer_session_guard();
 $uid=(int)($_SESSION['bh_user_id']??0);
 if(!$uid)bhBlogReply(401,['ok'=>false,'message'=>'Sign in as a leader.']);
 $db=bh_mysql();

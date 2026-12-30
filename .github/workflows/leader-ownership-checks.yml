@@ -1,0 +1,55 @@
+name: Leader ownership security checks
+on:
+  pull_request:
+    paths:
+      - 'api/leader-ownership.php'
+      - 'api/leader-portal.php'
+      - 'api/leader-faqs.php'
+      - 'api/leader-listing-import.php'
+      - 'tests/leader-ownership-db-test.php'
+      - '.github/workflows/leader-ownership-checks.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  leader-ownership:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test-root-password
+          MYSQL_DATABASE: bubbahub_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -ptest-root-password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up PHP with MySQL PDO
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql
+      - name: PHP syntax checks
+        run: |
+          php -l api/leader-ownership.php
+          php -l api/leader-portal.php
+          php -l api/leader-faqs.php
+          php -l api/leader-listing-import.php
+          php -l tests/leader-ownership-db-test.php
+      - name: Synthetic MySQL ownership, quota and origin tests
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_NAME: bubbahub_test
+          DB_USER: root
+          DB_PASSWORD: test-root-password
+        run: php tests/leader-ownership-db-test.php

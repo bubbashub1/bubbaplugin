@@ -48,6 +48,9 @@ function bh_auth_response(int $status, array $data): void {
 }
 
 require_once __DIR__.'/turnstile-settings.php';
+require_once __DIR__.'/account-recovery.php';
+require_once __DIR__.'/email-verification-policy.php';
+require_once __DIR__.'/user-session-policy.php';
 
 /** Verify email/password registrations with Cloudflare Turnstile when configured. */
 function bh_turnstile_registration_verify(array $body): void {
@@ -371,7 +374,7 @@ function bh_prepare_auth_session(): void {
     }
 }
 
-function bh_login_session(int $userId, string $ctx): void {
+function bh_login_session(int $userId, string $ctx, ?array $expected = null): void {
     // Never mark a session authenticated unless it has a real persisted account ID.
     // An empty/zero ID produces the exact failure where the Family flag is true
     // but the next request cannot resolve a user.
@@ -381,7 +384,10 @@ function bh_login_session(int $userId, string $ctx): void {
 
     // The anonymous session is rotated before authentication by
     // bh_prepare_auth_session(); do not change the cookie during login.
-    $_SESSION['bh_user_id'] = $userId;
+    if (!bh_customer_bind(bh_mysql(),$userId,$expected,$ctx)) {
+        bh_customer_clear();
+        bh_auth_response(401,['ok'=>false,'error'=>'session_credentials_changed','message'=>'Account details changed. Please sign in again.']);
+    }
     unset($_SESSION['bh_family_authenticated'], $_SESSION['bh_leader_authenticated']);
     if ($ctx === 'leader') $_SESSION['bh_leader_authenticated'] = true;
     else $_SESSION['bh_family_authenticated'] = true;
@@ -475,6 +481,14 @@ function bh_social_login(PDO $db, string $provider, string $providerId, string $
         }
         try {
             $db->beginTransaction();
+            // Serialize new social links with verified login-email changes.
+            $lock=$db->prepare("SELECT id,email,role,status,".$verificationSelect." FROM bh_users WHERE id=? LIMIT 1 FOR UPDATE");
+            $lock->execute([(int)$user['id']]);$locked=$lock->fetch(PDO::FETCH_ASSOC);
+            if (!$locked || $locked['status']!=='active' || $locked['role']!==$user['role'] || strcasecmp((string)$locked['email'],$email)!==0) {
+                $db->rollBack();
+                bh_auth_response(409,['ok'=>false,'error'=>'account_changed','message'=>'Your account details changed. Please sign in again.']);
+            }
+            $user=$locked;
             if ($ctx === 'leader' && empty($user['email_verified_at'])) {
                 $db->prepare("UPDATE bh_users SET email_verified_at=NOW() WHERE id=?")->execute([(int)$user['id']]);
             }
@@ -573,24 +587,8 @@ function bh_social_response(array $user, bool $isNew, string $ctx, string $provi
 try {
     require __DIR__ . '/db.php';
 
-    $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
-
-    if (session_status() !== PHP_SESSION_ACTIVE) {
-        // Keep Bubba Hub's family session separate from WordPress or other PHP apps
-        // sharing the same domain, so another application cannot overwrite PHPSESSID.
-        ini_set('session.use_strict_mode', '1');
-        ini_set('session.use_only_cookies', '1');
-        session_name('BUBBAHUBSESSID');
-        session_set_cookie_params([
-            'lifetime' => 0,
-            'path' => '/',
-            'secure' => $secure,
-            'httponly' => true,
-            'samesite' => 'Lax',
-        ]);
-        session_start();
-    }
+    // Legacy sessions must sign in again; anonymous bootstrap still works.
+    bh_customer_session_guard(false);
 
     // Rotate anonymous sessions before sign-in begins, while the browser can
     // receive and store the replacement cookie independently of the login POST.
@@ -699,7 +697,8 @@ try {
     // Render a friendly mobile-first page for verification links opened in a browser.
     // Browser verification links render branded HTML, never raw JSON.
     if ($action === 'verify_email' && in_array($_SERVER['REQUEST_METHOD'], ['GET','POST'], true)) {
-        $verificationResponse = static function (int $status, bool $success, string $message): void {
+        $returnTo = bh_verify_claim_return($_SERVER['REQUEST_METHOD']==='POST' ? ($_POST['return_to']??null) : ($_GET['return_to']??null));
+        $verificationResponse = static function (int $status, bool $success, string $message) use ($returnTo): void {
             http_response_code($status);
             header('Content-Type: text/html; charset=utf-8');
             header('Cache-Control: no-store, private');
@@ -712,6 +711,9 @@ try {
             $description = htmlspecialchars($description, ENT_QUOTES, 'UTF-8');
             $icon = $success ? '&#10003;' : '&#9993;';
             $cardClass = $success ? 'success' : 'failure';
+            $signInUrl='/auth.html?context=leader';
+            if ($success && $returnTo!=='') $signInUrl.='&next='.rawurlencode($returnTo);
+            $safeSignInUrl=htmlspecialchars($signInUrl,ENT_QUOTES,'UTF-8');
             $extra = $success
                 ? '<div class="bh-v-features"><span>&#128197; <strong>Find activities</strong></span><span>&#9825; <strong>Plan your week</strong></span><span>&#127912; <strong>Class leaders</strong></span></div>'
                 : '<p class="bh-v-note">If you have already verified your email, you can sign in. Otherwise, please contact our support team for help with a new link.</p>';
@@ -736,53 +738,32 @@ try {
             .bh-v-help p{font-size:15px;margin:8px 0 0}.bh-v-help a{color:#206d77;font-weight:700}
             .bh-v-footer{padding:0 16px 28px;text-align:center}
             @media(max-width:700px){.bh-v-card{margin:14px 12px 24px;padding:30px 20px 20px;border-radius:28px}.bh-v-header img{max-height:100px}.bh-v-features{padding:16px 4px}.bh-v-features span{font-size:12px}}
-            </style></head><body><header class="bh-v-header"><a href="/"><img src="/wp-content/uploads/logo/logoheader.png" alt="Bubba Hub"></a></header><main class="bh-v-card '.$cardClass.'"><div class="bh-v-icon" aria-hidden="true">'.$icon.'</div><h1>'.$heading.'</h1><p>'.$description.'</p><a class="bh-v-btn" href="/auth.html?context=leader">Sign in to Bubba Hub &rarr;</a>'.$extra.'<a class="bh-v-btn secondary" href="/">Go to Bubba Hub homepage &rarr;</a><div class="bh-v-help"><strong>Need help?</strong><p>Visit <a href="/help-support">Support &amp; Guidance &rarr;</a> if you have trouble accessing your account.</p></div></main><footer class="bh-v-footer">Bubba Hub South West</footer></body></html>';
+            </style></head><body><header class="bh-v-header"><a href="/"><img src="/wp-content/uploads/logo/logoheader.png" alt="Bubba Hub"></a></header><main class="bh-v-card '.$cardClass.'"><div class="bh-v-icon" aria-hidden="true">'.$icon.'</div><h1>'.$heading.'</h1><p>'.$description.'</p><a class="bh-v-btn" href="'.$safeSignInUrl.'">Sign in to Bubba Hub &rarr;</a>'.$extra.'<a class="bh-v-btn secondary" href="/">Go to Bubba Hub homepage &rarr;</a><div class="bh-v-help"><strong>Need help?</strong><p>Visit <a href="/help-support">Support &amp; Guidance &rarr;</a> if you have trouble accessing your account.</p></div></main><footer class="bh-v-footer">Bubba Hub South West</footer></body></html>';
             exit;
         };
 
-    // GET only displays confirmation: automated email scanners cannot consume tokens.
+        // GET previews only: automated email scanners cannot confirm an address.
         try {
-            $db = bh_mysql();
+            $rawToken=$_SERVER['REQUEST_METHOD']==='POST' ? ($_POST['token']??null) : ($_GET['token']??null);
+            $token=bh_verify_parse_token($rawToken);
+            if ($token===null) $verificationResponse(400,false,'This verification link is not valid. Please request a fresh link.');
+            $db=bh_mysql();
             bh_ensure_email_verification_schema($db);
-            $token = trim((string)(($_SERVER['REQUEST_METHOD'] === 'POST' ? $_POST['token'] : $_GET['token']) ?? ''));
-            if (!preg_match('/^[a-f0-9]{64}$/', $token)) {
-                $verificationResponse(400, false, 'This verification link is not valid.');
-            }
-            $stmt = $db->prepare("SELECT id,user_id,expires_at,used_at FROM bh_email_verifications WHERE token_hash=? LIMIT 1");
-            $stmt->execute([hash('sha256',$token)]);
-            $v=$stmt->fetch();
-            if (!$v) {
-                $verificationResponse(400, false, 'This verification link is invalid. Please request a fresh link from the sign-in page.');
-            }
-            $account = $db->prepare("SELECT email_verified_at FROM bh_users WHERE id=? LIMIT 1");
-            $account->execute([(int)$v['user_id']]);
-            if ($account->fetchColumn()) {
-                $verificationResponse(200, true, 'Your email is already verified. You can sign in.');
-            }
-            if ($v['used_at'] !== null || strtotime((string)$v['expires_at']) < time()) {
-                $verificationResponse(400, false, 'This verification link has expired or has already been used. Please request a fresh link.');
-            }
-            if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+            if ($_SERVER['REQUEST_METHOD']==='GET') {
+                if (!bh_verify_preview($db,$token,$returnTo)) $verificationResponse(400,false,'This verification link is invalid, expired or already used. Please request a fresh link.');
                 header('Content-Type: text/html; charset=utf-8');
                 header('Cache-Control: no-store, private');
                 header('X-Robots-Tag: noindex, nofollow');
-                $safeToken = htmlspecialchars($token, ENT_QUOTES, 'UTF-8');
-                echo '<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Confirm your email | Bubba Hub</title><style>body{font-family:Quicksand,Calibri,Arial,sans-serif;background:#eef7ed;color:#144400;text-align:center;padding:40px 16px}main{max-width:480px;margin:auto;background:white;padding:32px;border-radius:24px}button{background:#144400;color:white;border:0;border-radius:25px;padding:16px 28px;font-size:17px;cursor:pointer}</style></head><body><main><h1>Verify your Bubba Hub email</h1><p>Press the button below to confirm your class leader email address.</p><form method="post" action="/api/auth.php?action=verify_email"><input type="hidden" name="token" value="'.$safeToken.'"><button type="submit">Verify my email</button></form></main></body></html>';
+                $safeToken=htmlspecialchars($rawToken,ENT_QUOTES,'UTF-8');
+                $safeReturnTo=htmlspecialchars($returnTo,ENT_QUOTES,'UTF-8');
+                echo '<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Confirm your email | Bubba Hub</title><style>body{font-family:Quicksand,Calibri,Arial,sans-serif;background:#eef7ed;color:#144400;text-align:center;padding:40px 16px}main{max-width:480px;margin:auto;background:white;padding:32px;border-radius:24px}button{background:#144400;color:white;border:0;border-radius:25px;padding:16px 28px;font-size:17px;cursor:pointer}</style></head><body><main><h1>Verify your Bubba Hub email</h1><p>Press the button below to confirm your class leader email address.</p><form method="post" action="/api/auth.php?action=verify_email"><input type="hidden" name="token" value="'.$safeToken.'"><input type="hidden" name="return_to" value="'.$safeReturnTo.'"><button type="submit">Verify my email</button></form></main></body></html>';
                 exit;
             }
-            $db->beginTransaction();
-            try {
-                $db->prepare("UPDATE bh_users SET email_verified_at=NOW() WHERE id=?")->execute([(int)$v['user_id']]);
-                $db->prepare("UPDATE bh_email_verifications SET used_at=NOW() WHERE id=?")->execute([(int)$v['id']]);
-                $db->commit();
-            } catch(Throwable $e) {
-                if($db->inTransaction()) $db->rollBack();
-                throw $e;
-            }
-            $verificationResponse(200, true, 'Your email has been verified. You can now sign in.');
-        } catch (Throwable $e) {
-            error_log('Bubba Hub email verification failed: '.$e->getMessage());
-            $verificationResponse(500, false, 'We could not verify this email right now. Please try again shortly.');
+            if (!bh_verify_redeem($db,$token,$returnTo)) $verificationResponse(400,false,'This verification link is invalid, expired or already used. Please request a fresh link.');
+            $verificationResponse(200,true,'Your email has been verified. You can now sign in.');
+        } catch(Throwable $e) {
+            error_log('Bubba Hub email verification unavailable');
+            $verificationResponse(500,false,'We could not verify this email right now. Please try again shortly.');
         }
     }
 
@@ -826,43 +807,43 @@ try {
     $authContext = trim((string)($body['context'] ?? 'family'));
     if (!in_array($authContext, ['family','leader','volunteer'], true)) $authContext = 'family';
 
-    /* Resend verification only to the signed-in account's registered email. */
+    /* Resend to the registered, current email; anonymous responses are generic. */
     if ($action === 'resend_verification') {
-        $userId=(int)($_SESSION['bh_user_id'] ?? 0);
-        if ($userId<1 || (empty($_SESSION['bh_family_authenticated']) && empty($_SESSION['bh_leader_authenticated']))) {
-            // Leaders cannot log in until verified. Permit a generic, rate-limited
-            // resend request without revealing whether an email is registered.
-            $email=strtolower(trim((string)($body['email'] ?? '')));
-            if (!filter_var($email,FILTER_VALIDATE_EMAIL) || strlen($email)>190) {
-                bh_auth_response(200,['ok'=>true,'message'=>'If an unverified account exists, a new verification link will be sent.']);
-            }
-            bh_rate_limit($db,'verify-resend-ip:'.hash('sha256',(string)($_SERVER['REMOTE_ADDR'] ?? 'unknown')),5,3600);
-            bh_rate_limit($db,'verify-resend-email:'.hash('sha256',$email),3,3600);
-            $lookup=$db->prepare("SELECT id FROM bh_users WHERE email=? AND role='leader' AND status='active' AND email_verified_at IS NULL LIMIT 1");
-            $lookup->execute([$email]);
-            $userId=(int)$lookup->fetchColumn();
-            if ($userId<1) bh_auth_response(200,['ok'=>true,'message'=>'If an unverified account exists, a new verification link will be sent.']);
+        $generic='If an unverified account exists, a new verification link will be sent.';
+        $returnTo=bh_verify_claim_return($body['return_to']??null);
+        $userId=(int)($_SESSION['bh_user_id']??0);
+        $signedIn=$userId>0 && (!empty($_SESSION['bh_family_authenticated']) || !empty($_SESSION['bh_leader_authenticated']));
+        $requestedEmail=null;
+        bh_rate_limit($db,'verify-resend-ip:'.$ip,5,3600);
+        if (!$signedIn) {
+            $requestedEmail=is_string($body['email']??null)?bh_clean_email($body['email']):'';
+            if ($requestedEmail==='' || strlen($requestedEmail)>190) bh_auth_response(200,['ok'=>true,'message'=>$generic]);
+            bh_rate_limit($db,'verify-resend-email:'.$requestedEmail,3,3600);
+        } else {
+            bh_rate_limit($db,'verify-resend-user:'.$userId,3,3600);
         }
-        bh_rate_limit($db,'verify-resend-user:'.$userId,3,3600);
-        $stmt=$db->prepare("SELECT email,email_verified_at FROM bh_users WHERE id=? AND status='active' LIMIT 1");
-        $stmt->execute([$userId]);$user=$stmt->fetch(PDO::FETCH_ASSOC);
-        if (!$user) bh_auth_response(403,['ok'=>false,'message'=>'Your account is not active.']);
-        if (!empty($user['email_verified_at'])) bh_auth_response(200,['ok'=>true,'already_verified'=>true,'message'=>'Your email is already verified. Refresh and try again.']);
         try {
             bh_ensure_email_verification_schema($db);
-            $token=bin2hex(random_bytes(32));
-            $db->prepare("INSERT INTO bh_email_verifications (user_id,token_hash,expires_at) VALUES (?,?,DATE_ADD(NOW(),INTERVAL 24 HOUR))")->execute([$userId,hash('sha256',$token)]);
-            $base=rtrim((string)(($config['app']['base_url'] ?? '') ?: (getenv('BUBBAHUB_BASE_URL') ?: 'https://bubbahub.co.uk')),'/');
-            $url=$base.'/api/auth.php?action=verify_email&token='.rawurlencode($token);
-            $html='<div style="font-family:Arial,sans-serif;color:#144400;max-width:560px;margin:auto"><h2>Verify your Bubba Hub email</h2><p>Confirm your email address to continue setting up your class leader profile.</p><p><a href="'.htmlspecialchars($url,ENT_QUOTES,'UTF-8').'" style="background:#144400;color:white;padding:12px 18px;border-radius:9px;display:inline-block;text-decoration:none">Verify my email</a></p><p>This link expires in 24 hours.</p></div>';
-            require_once __DIR__.'/mailer.php';
-            $sent=bh_send_smtp_mail((string)$user['email'],'Verify your Bubba Hub email',$html,"Verify your Bubba Hub email: ".$url."\nThis link expires in 24 hours.");
-            if (!$sent) bh_auth_response(503,['ok'=>false,'message'=>'The verification email could not be sent. Please contact Bubba Hub support.']);
-            bh_auth_response(200,['ok'=>true,'message'=>'Verification email sent to your registered email address. Check your inbox and spam folder.']);
+            if (!$signedIn) {
+                $q=$db->prepare("SELECT id FROM bh_users WHERE email=? AND role='leader' AND status='active' AND email_verified_at IS NULL LIMIT 1");
+                $q->execute([$requestedEmail]);
+                $userId=(int)$q->fetchColumn();
+            }
+            $issued=$userId>0?bh_verify_resend($db,$userId,$requestedEmail,$returnTo):null;
+            if ($issued!==null) {
+                $base=rtrim((string)(($config['app']['base_url']??'') ?: (getenv('BUBBAHUB_BASE_URL') ?: 'https://bubbahub.co.uk')),'/');
+                $url=$base.'/api/auth.php?action=verify_email&token='.rawurlencode($issued['token']);
+                if ($returnTo!=='') $url.='&return_to='.rawurlencode($returnTo);
+                $html='<div style="font-family:Arial,sans-serif;color:#144400;max-width:560px;margin:auto"><h2>Verify your Bubba Hub email</h2><p>Confirm your email address to continue setting up your class leader profile.</p><p><a href="'.htmlspecialchars($url,ENT_QUOTES,'UTF-8').'" style="background:#144400;color:white;padding:12px 18px;border-radius:9px;display:inline-block;text-decoration:none">Verify my email</a></p><p>This link expires in 24 hours.</p></div>';
+                require_once __DIR__.'/mailer.php';
+                if (!bh_send_smtp_mail($issued['email'],'Verify your Bubba Hub email',$html,"Verify your Bubba Hub email: ".$url."\nThis link expires in 24 hours.")) {
+                    error_log('Bubba Hub verification email delivery failed');
+                }
+            }
         } catch(Throwable $e) {
-            error_log('Bubba Hub verification resend failed: '.$e->getMessage());
-            bh_auth_response(500,['ok'=>false,'message'=>'Unable to send verification email right now. Please try again later.']);
+            error_log('Bubba Hub verification resend unavailable');
         }
+        bh_auth_response(200,['ok'=>true,'message'=>$generic]);
     }
 
     /* Upgrade an existing verified family account without creating a second user. */
@@ -871,7 +852,7 @@ try {
         if ($userId < 1 || empty($_SESSION['bh_family_authenticated'])) {
             bh_auth_response(401, ['ok'=>false,'error'=>'login_required','message'=>'Sign in to your Bubba Hub account first.']);
         }
-        $stmt=$db->prepare("SELECT id,email,role,status,email_verified_at FROM bh_users WHERE id=? LIMIT 1");
+        $stmt=$db->prepare("SELECT id,email,role,status,email_verified_at,password_hash FROM bh_users WHERE id=? LIMIT 1");
         $stmt->execute([$userId]);
         $user=$stmt->fetch(PDO::FETCH_ASSOC);
         if (!$user || $user['status']!=='active') bh_auth_response(403,['ok'=>false,'message'=>'Your account is not active.']);
@@ -888,6 +869,11 @@ try {
             $update->execute([$userId]);
             if ($update->rowCount()!==1) throw new RuntimeException('Account was changed during upgrade.');
             $db->commit();
+            $user['role']='leader';
+            if (!bh_customer_bind($db,$userId,$user)) {
+                bh_customer_clear();
+                bh_auth_response(401,['ok'=>false,'error'=>'session_credentials_changed','message'=>'Your leader profile was created. Please sign in again.']);
+            }
             $_SESSION['bh_family_authenticated']=true;
             $_SESSION['bh_leader_authenticated']=true;
             bh_auth_response(200,['ok'=>true,'organiser_id'=>$organiserId,'message'=>'Your leader profile has been created and is pending review.']);
@@ -935,8 +921,8 @@ try {
             $stmt->execute([$email, password_hash($password, PASSWORD_DEFAULT)]);
             $userId = (int)$db->lastInsertId();
             $organiserId = bh_create_leader_organiser($db, $userId, $email, $organisation, $phone, $website);
-            $rawToken=bin2hex(random_bytes(32));
-            $db->prepare("INSERT INTO bh_email_verifications (user_id,token_hash,expires_at) VALUES (?,?,DATE_ADD(NOW(),INTERVAL 24 HOUR))")->execute([$userId,hash('sha256',$rawToken)]);
+            $returnTo=bh_verify_claim_return($body['return_to']??null);
+            $rawToken=bh_verify_issue_locked($db,['id'=>$userId,'email'=>$email,'role'=>'leader','status'=>'active','email_verified_at'=>null],$returnTo);
             $db->commit();
         } catch (Throwable $e) {
             if ($db->inTransaction()) $db->rollBack();
@@ -950,6 +936,7 @@ try {
         /* Do not authenticate a leader until their email is verified. */
         $base = rtrim((string)(($config['app']['base_url'] ?? '') ?: (getenv('BUBBAHUB_BASE_URL') ?: 'https://bubbahub.co.uk')), '/');
         $verificationUrl = $base . '/api/auth.php?action=verify_email&token=' . rawurlencode($rawToken);
+        if ($returnTo!=='') $verificationUrl.='&return_to='.rawurlencode($returnTo);
         $html = '<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#144400"><h1 style="color:#416651">Verify your Bubba Hub leader account</h1><p>Thanks for registering as a Bubba Hub leader.</p><p>Please verify your email address before signing in.</p><p><a href="' . htmlspecialchars($verificationUrl, ENT_QUOTES, 'UTF-8') . '" style="display:inline-block;padding:12px 18px;background:#416651;color:#fff;text-decoration:none;border-radius:10px">Verify my email</a></p><p>This link expires in 24 hours and can only be used once.</p><p>If you did not create this account, you can ignore this email.</p></div>';
         $plain = "Verify your Bubba Hub leader account\n\nOpen this link within 24 hours:\n{$verificationUrl}\n\nIf you did not create this account, ignore this email.";
         require_once __DIR__.'/mailer.php';
@@ -965,23 +952,6 @@ try {
             'csrf'=>$_SESSION['bh_csrf'],
             'message'=>'Account created. Please check your email and click the verification link before signing in.','verification_email_sent'=>$verificationEmailSent
         ]);
-    }
-
-    /* ---------------- email verification (legacy POST compatibility) ---------------- */
-    if ($action === 'verify_email') {
-        $token = trim((string)($body['token'] ?? ($_GET['token'] ?? '')));
-        if (!preg_match('/^[a-f0-9]{64}$/', $token)) bh_auth_response(400, ['ok'=>false,'error'=>'invalid_verification_token','message'=>'This verification link is not valid.']);
-        $hash = hash('sha256', $token);
-        $stmt = $db->prepare("SELECT id,user_id,expires_at,used_at FROM bh_email_verifications WHERE token_hash=? LIMIT 1");
-        $stmt->execute([$hash]); $v=$stmt->fetch();
-        if (!$v || $v['used_at'] !== null || strtotime((string)$v['expires_at']) < time()) bh_auth_response(400, ['ok'=>false,'error'=>'verification_expired','message'=>'This verification link has expired or has already been used. Please request a new one.']);
-        $db->beginTransaction();
-        try {
-            $db->prepare("UPDATE bh_users SET email_verified_at=NOW() WHERE id=?")->execute([(int)$v['user_id']]);
-            $db->prepare("UPDATE bh_email_verifications SET used_at=NOW() WHERE id=?")->execute([(int)$v['id']]);
-            $db->commit();
-        } catch(Throwable $e) { if($db->inTransaction())$db->rollBack(); throw $e; }
-        bh_auth_response(200,['ok'=>true,'verified'=>true,'message'=>'Your email has been verified. You can now sign in.']);
     }
 
     /* ---------------- login ---------------- */
@@ -1017,11 +987,15 @@ try {
 
         if (password_needs_rehash((string)$user['password_hash'], PASSWORD_DEFAULT)) {
             try {
-                $db->prepare("UPDATE bh_users SET password_hash=? WHERE id=?")->execute([password_hash($password, PASSWORD_DEFAULT), (int)$user['id']]);
+                $newHash=password_hash($password,PASSWORD_DEFAULT);
+                $q=$db->prepare("UPDATE bh_users SET password_hash=? WHERE id=? AND BINARY password_hash=BINARY ? AND status='active'");
+                $q->execute([$newHash,(int)$user['id'],$user['password_hash']]);
+                if ($q->rowCount()!==1) bh_auth_response(401,['ok'=>false,'error'=>'session_credentials_changed','message'=>'Account details changed. Please sign in again.']);
+                $user['password_hash']=$newHash;
             } catch (Throwable $ignored) {}
         }
 
-        bh_login_session((int)$user['id'], $authContext);
+        bh_login_session((int)$user['id'], $authContext, $user);
 
         bh_auth_response(200, [
             'ok' => true,
@@ -1190,22 +1164,20 @@ try {
         if ($email === '') bh_auth_response(200, ['ok' => true, 'message' => $generic]);
         bh_rate_limit($db, "forgot-email:$email", 3, 3600);
 
-        bh_ensure_reset_table($db);
+        try {
+            bh_ensure_reset_table($db);
+            $issued = bh_reset_issue($db, $email);
+        } catch (Throwable $e) {
+            // Do not reveal whether the requested account exists or log identifiers.
+            error_log('Bubba Hub password reset issuance unavailable');
+            bh_auth_response(200, ['ok'=>true,'message'=>$generic]);
+        }
 
-        $stmt = $db->prepare("SELECT id,status FROM bh_users WHERE email=? LIMIT 1");
-        $stmt->execute([$email]);
-        $user = $stmt->fetch();
-
-        if ($user && ($user['status'] ?? '') === 'active') {
-            $rawToken = bin2hex(random_bytes(32));
-            $hash = hash('sha256', $rawToken);
-
-            $db->prepare("UPDATE bh_password_resets SET used_at=NOW() WHERE user_id=? AND used_at IS NULL")->execute([(int)$user['id']]);
-            // Expiry is computed by MySQL so it always agrees with the NOW() used when the token is redeemed.
-            $db->prepare("INSERT INTO bh_password_resets (user_id,token_hash,expires_at) VALUES (?,?,DATE_ADD(NOW(), INTERVAL 1 HOUR))")->execute([(int)$user['id'],$hash]);
-
+        if ($issued !== null) {
+            $email = $issued['email'];
             $base = rtrim((string)(($config['app']['base_url'] ?? '') ?: (getenv('BUBBAHUB_BASE_URL') ?: 'https://bubbahub.co.uk')), '/');
-            $resetUrl = $base . '/reset-password.html?token=' . rawurlencode($rawToken);
+            // Fragment is not transmitted as part of the initial page request.
+            $resetUrl = $base . '/reset-password.html#token=' . rawurlencode($issued['token']);
             $apiKey = (string)(($config['resend']['api_key'] ?? '') ?: (getenv('RESEND_API_KEY') ?: ''));
             $from = (string)(($config['resend']['from'] ?? '') ?: (getenv('RESEND_FROM') ?: 'Bubba Hub <noreply@bubbahub.co.uk>'));
             $html = '<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#144400"><h1 style="color:#416651">Reset your Bubba Hub password</h1><p>We received a request to reset your Bubba Hub password.</p><p><a href="' . htmlspecialchars($resetUrl, ENT_QUOTES, 'UTF-8') . '" style="display:inline-block;padding:12px 18px;background:#416651;color:#fff;text-decoration:none;border-radius:10px">Reset my password</a></p><p>This link expires in 1 hour and can only be used once.</p><p>If you did not request this, you can safely ignore this email.</p></div>';
@@ -1234,7 +1206,7 @@ try {
                     }
                 }
             } catch (Throwable $e) {
-                error_log('Bubba Hub reset email error: ' . $e->getMessage());
+                error_log('Bubba Hub reset email delivery failed');
             }
         }
 
@@ -1245,33 +1217,28 @@ try {
     if ($action === 'reset_password') {
         bh_rate_limit($db, "reset-ip:$ip", 10, 3600);
 
-        $token = trim((string)($body['token'] ?? ''));
-        $password = (string)($body['password'] ?? '');
-        $confirm = (string)($body['confirm_password'] ?? '');
-
-        if ($token === '' || strlen($token) > 128) {
-            bh_auth_response(422, ['ok'=>false,'error'=>'invalid_reset_request','message'=>'This password reset link is not valid.']);
+        $token = bh_reset_parse_token($body['token'] ?? null);
+        $password = $body['password'] ?? null;
+        $confirm = $body['confirm_password'] ?? null;
+        if ($token === null || !is_string($password) || !is_string($confirm)) {
+            bh_auth_response(422, ['ok'=>false,'error'=>'invalid_reset_request','message'=>'This password reset link is not valid. Please request a fresh link.']);
         }
         bh_validate_new_password($password, $confirm);
-        bh_ensure_reset_table($db);
-
-        $hash = hash('sha256', $token);
         try {
-            $db->beginTransaction();
-            $stmt = $db->prepare("SELECT id,user_id FROM bh_password_resets WHERE token_hash=? AND used_at IS NULL AND expires_at > NOW() LIMIT 1 FOR UPDATE");
-            $stmt->execute([$hash]);
-            $reset = $stmt->fetch();
-            if (!$reset) {
-                $db->rollBack();
-                bh_auth_response(400, ['ok'=>false,'error'=>'reset_token_invalid','message'=>'This password reset link has expired or has already been used.']);
-            }
-            // Burn the token and every other outstanding token for the user atomically.
-            $db->prepare("UPDATE bh_password_resets SET used_at=NOW() WHERE user_id=? AND used_at IS NULL")->execute([(int)$reset['user_id']]);
-            $db->prepare("UPDATE bh_users SET password_hash=? WHERE id=? AND status='active'")->execute([password_hash($password, PASSWORD_DEFAULT), (int)$reset['user_id']]);
-            $db->commit();
+            bh_ensure_reset_table($db);
+            $resetUserId = bh_reset_redeem($db, $token, password_hash($password, PASSWORD_DEFAULT));
         } catch (Throwable $e) {
-            if ($db->inTransaction()) $db->rollBack();
-            throw $e;
+            error_log('Bubba Hub password reset redemption unavailable');
+            bh_auth_response(503,['ok'=>false,'error'=>'reset_unavailable','message'=>'Password reset is temporarily unavailable. Please try again.']);
+        }
+        if ($resetUserId === null) {
+            bh_auth_response(400,['ok'=>false,'error'=>'reset_token_invalid','message'=>'This password reset link is invalid, expired or has already been used.']);
+        }
+        // Sign out this browser if it was signed in as the changed account.
+        // Other browsers require a separate cross-endpoint session revocation policy.
+        if (session_name() === 'BUBBAHUBSESSID' && (int)($_SESSION['bh_user_id'] ?? 0) === $resetUserId) {
+            $_SESSION = [];
+            session_regenerate_id(true);
         }
 
         bh_auth_response(200, ['ok' => true, 'message' => 'Your password has been updated.']);
@@ -1339,7 +1306,7 @@ try {
             }
         }
 
-        bh_login_session($newUserId, 'family');
+        bh_login_session($newUserId, 'family',['id'=>$newUserId,'email'=>$email,'password_hash'=>$values[1],'role'=>'family','status'=>'active']);
         $welcomeEmailSent = bh_send_family_welcome($email, $firstName);
 
         bh_auth_response(201, [

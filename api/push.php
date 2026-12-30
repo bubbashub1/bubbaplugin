@@ -21,11 +21,7 @@ function bh_push_config(): array {
 }
 
 function bh_push_session(): void {
-    $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off');
-    if (session_status() !== PHP_SESSION_ACTIVE) {
-        session_set_cookie_params(['lifetime'=>0,'path'=>'/','secure'=>$secure,'httponly'=>true,'samesite'=>'Lax']);
-        session_start();
-    }
+    require_once __DIR__.'/user-session-policy.php'; bh_customer_session_guard();
 }
 
 function bh_push_csrf(): string {
@@ -34,7 +30,7 @@ function bh_push_csrf(): string {
 }
 
 try {
-    require __DIR__.'/db.php';
+    require_once __DIR__.'/db.php';
     $db = bh_mysql();
     bh_push_session();
     $config = bh_push_config();
@@ -98,11 +94,11 @@ try {
                 'privateKey' => $config['private']
             ]
         ];
-        $webPush = new Minishlink\\WebPush\\WebPush($auth);
+        $webPush = new \Minishlink\WebPush\WebPush($auth);
         $sent = 0; $failed = 0; $expired = 0;
         foreach ($subscriptions as $sub) {
             try {
-                $subscription = Minishlink\\WebPush\\Subscription::create([
+                $subscription = \Minishlink\WebPush\Subscription::create([
                     'endpoint' => $sub['endpoint'],
                     'keys' => ['p256dh'=>$sub['p256dh'], 'auth'=>$sub['auth']],
                     'contentEncoding' => $sub['content_encoding'] ?: 'aes128gcm'

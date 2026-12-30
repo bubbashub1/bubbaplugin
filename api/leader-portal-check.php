@@ -4,10 +4,7 @@ header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 // This probe is only available to an already signed-in class leader or admin.
-if (session_status() !== PHP_SESSION_ACTIVE) {
-    session_name('BUBBAHUBSESSID');
-    session_start();
-}
+require_once __DIR__.'/user-session-policy.php'; bh_customer_session_guard();
 if (empty($_SESSION['bh_user_id']) && empty($_SESSION['bh_admin_authenticated'])) {
     http_response_code(403);
     echo json_encode(['ok'=>false,'error'=>'not_authorised']);

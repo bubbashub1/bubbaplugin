@@ -1,21 +1,22 @@
 <?php
 declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');
-header('Cache-Control: no-store');
+header('Cache-Control: private, no-store');
 // Log startup failures even when PHP cannot reach the API exception handler.
 register_shutdown_function(static function (): void {
     $error=error_get_last();
     if (!$error || !in_array($error['type'],[E_ERROR,E_PARSE,E_CORE_ERROR,E_COMPILE_ERROR,E_USER_ERROR],true)) return;
-    error_log('BH leader portal fatal: '.$error['message'].' in '.$error['file'].':'.$error['line']);
+    error_log('BH leader portal fatal');
     if (headers_sent()) return;
     http_response_code(500);
     header('Content-Type: application/json; charset=utf-8');
-    echo json_encode(['ok'=>false,'error'=>'leader_portal_fatal','message'=>'Leader portal encountered a server error.','diagnostic'=>'fatal_at_line_'.$error['line']]);
+    echo json_encode(['ok'=>false,'error'=>'leader_portal_fatal','message'=>'Leader portal encountered a server error.']);
 });
 try {
 require_once __DIR__.'/db.php';
 require_once __DIR__.'/mailer.php';
-if(session_status()!==PHP_SESSION_ACTIVE){session_name('BUBBAHUBSESSID');session_start();}
+require_once __DIR__.'/leader-ownership.php';
+require_once __DIR__.'/user-session-policy.php'; bh_customer_session_guard();
 function lp(int $s,array $d): void{http_response_code($s);echo json_encode($d,JSON_UNESCAPED_SLASHES);exit;}
 function lpEnsureExpertise(PDO $db): void{
  try{$db->exec("CREATE TABLE IF NOT EXISTS bh_leader_expertise (organiser_id BIGINT UNSIGNED NOT NULL, topic_key VARCHAR(80) NOT NULL, enabled TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (organiser_id,topic_key), INDEX idx_leader_expertise_topic (topic_key)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");}catch(Throwable $ignored){}
@@ -35,26 +36,23 @@ $accessibilityOptions=[
 ];
 $ageRangeOptions=['0-3'=>'0–3 years','1-3'=>'1–3 years','2-4'=>'2–4 years','3-5'=>'3–5 years','3-6'=>'3–6 years','5-plus'=>'5+ years','0-5'=>'0–5 years','all'=>'All ages'];
 if(empty($_SESSION['bh_user_id'])&&!$adminOnly) lp(401,['ok'=>false,'error'=>'login_required']);
+if(!in_array($_SERVER['REQUEST_METHOD'],['GET','POST'],true))lp(405,['ok'=>false,'error'=>'method_not_allowed']);
+if($_SERVER['REQUEST_METHOD']==='POST' && !bh_leader_same_origin($_SERVER))lp(403,['ok'=>false,'error'=>'cross_origin_request_blocked','message'=>'Please reload the leader portal and try again.']);
 $userId=(int)($_SESSION['bh_user_id']??0); $db=bh_mysql();
 function lpEnsureOrganiserContactName(PDO $db): void{
  try{
   $check=$db->prepare("SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='bh_organisers' AND COLUMN_NAME='contact_name'");
   $check->execute();
   if(!(int)$check->fetchColumn())$db->exec("ALTER TABLE bh_organisers ADD COLUMN contact_name VARCHAR(160) NULL");
- }catch(Throwable $e){error_log('BH organiser contact-name schema check failed: '.$e->getMessage());}
+ }catch(Throwable $e){error_log('BH organiser contact-name schema check failed');}
 }
 $roleStmt=$db->prepare("SELECT * FROM bh_users WHERE id=? LIMIT 1");$roleStmt->execute([$userId]);$roleUser=$roleStmt->fetch();
 if(!$adminOnly && (!$roleUser || $roleUser['status']!=='active' || ($roleUser['role']??'')!=='leader')) lp(403,['ok'=>false,'error'=>'leader_role_required','message'=>'A class leader account is required.']);
 if($adminOnly){if($_SERVER['REQUEST_METHOD']==='GET')lp(200,['ok'=>true,'admin_mode'=>true,'organisation'=>null,'classes'=>[],'bookings'=>[],'faqs'=>[],'expertise_topics'=>$expertiseTopics,'expertise'=>[],'accessibility_options'=>$accessibilityOptions,'age_range_options'=>$ageRangeOptions]);lp(403,['ok'=>false,'error'=>'admin_read_only','message'=>'Admin access can view the leader area, but leader account changes require a linked class leader account.']);}
-$hasOrgUserId=false;
-try{$cc=$db->prepare("SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='bh_organisers' AND COLUMN_NAME='user_id'");$cc->execute();$hasOrgUserId=((int)$cc->fetchColumn())>0;}catch(Throwable $ignored){}
-$org=null;
-if($hasOrgUserId){$o=$db->prepare("SELECT * FROM bh_organisers WHERE user_id=? LIMIT 1");$o->execute([$userId]);$org=$o->fetch();}
-else{try{$u=$db->prepare("SELECT email FROM bh_users WHERE id=? LIMIT 1");$u->execute([$userId]);$user=$u->fetch();if($user&&!empty($user['email'])){$o=$db->prepare("SELECT * FROM bh_organisers WHERE email=? LIMIT 1");$o->execute([$user['email']]);$org=$o->fetch();}}catch(Throwable $ignored){}}
-if(!$org)lp(403,['ok'=>false,'error'=>'organiser_required','message'=>'Your account is not linked to a class leader organisation yet.']);
+try{$org=bh_leader_linked_organiser($db,$userId);}catch(Throwable $ignored){lp(503,['ok'=>false,'error'=>'organiser_lookup_unavailable','message'=>'A verified account link is required. Please contact Bubba Hub support.']);}
+if(!$org)lp(403,['ok'=>false,'error'=>'organiser_required','message'=>'Your account must be linked to one active class leader organisation. Please contact Bubba Hub support.']);
 lpEnsureOrganiserContactName($db);
-$oid=(int)$org['id'];$isPro=false;$imageLimit=10;foreach(['plan','membership_plan','membership_tier','subscription_plan','tier'] as $pcn){if(array_key_exists($pcn,$org)){ $pv=strtolower(trim((string)$org[$pcn]));$isPro=in_array($pv,['pro','premium','ultimate'],true);break;}}try{$t=$db->query("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='bh_user_subscriptions'");if((int)$t->fetchColumn()){$p=$db->prepare("SELECT COUNT(*) FROM bh_user_subscriptions WHERE user_id=? AND plan='leader_pro' AND status IN ('active','trialing') AND (expires_at IS NULL OR expires_at>UTC_TIMESTAMP())");$p->execute([$userId]);if((int)$p->fetchColumn()>0)$isPro=true;}}catch(Throwable $ignored){error_log('Leader portal subscription lookup: '.$ignored->getMessage());}
-try{$promo=$db->prepare("SELECT active FROM bh_admin_leader_promotions WHERE leader_user_id=? LIMIT 1");$promo->execute([$userId]);if((int)$promo->fetchColumn()===1)$isPro=true;}catch(Throwable $ignored){}
+$oid=(int)$org['id'];$isPro=bh_leader_is_pro($db,$org,$userId);
 $imageLimit=$isPro?12:3;$faqLimit=$isPro?null:5;
 function lpEnsureActivityAccessibility(PDO $db): void{
  try{
@@ -92,7 +90,7 @@ if($_SERVER['REQUEST_METHOD']==='GET' && ($_GET['csv']??'')==='template'){
 }
 
 if($_SERVER['REQUEST_METHOD']==='GET'){
- $classes=[];try{$a=$db->prepare("SELECT * FROM bh_activities WHERE organiser_id=? AND status<>'archived' ORDER BY title");$a->execute([$oid]);$classes=$a->fetchAll();}catch(Throwable $e){lp(500,['ok'=>false,'error'=>'classes_query_failed','message'=>$e->getMessage()]);}
+ $classes=[];try{$a=$db->prepare("SELECT * FROM bh_activities WHERE organiser_id=? AND status<>'archived' ORDER BY title");$a->execute([$oid]);$classes=$a->fetchAll();}catch(Throwable $e){lp(500,['ok'=>false,'error'=>'classes_query_failed','message'=>'Classes could not be loaded.']);}
  foreach($classes as &$c){
   $c['venues']=[];
   try{
@@ -123,14 +121,14 @@ if($_SERVER['REQUEST_METHOD']==='GET'){
  $faqs=[];try{$f=$db->prepare("SELECT * FROM bh_leader_faqs WHERE organiser_id=? AND status<>'archived' ORDER BY sort_order,id");$f->execute([$oid]);$faqs=$f->fetchAll();}catch(Throwable $ignored){}
  $expertise=[];try{$e=$db->prepare("SELECT topic_key FROM bh_leader_expertise WHERE organiser_id=? AND enabled=1 ORDER BY topic_key");$e->execute([$oid]);$expertise=$e->fetchAll(PDO::FETCH_COLUMN);}catch(Throwable $ignored){}
  $categoryOptions=lpTableOptions($db,['bh_categories','bh_activity_categories','bh_activity_categories_options'],['key','slug','id'],['name','label','title','category']);
-if(!$categoryOptions){try{$cq=$db->query("SELECT DISTINCT TRIM(category) AS category FROM bh_activities WHERE category IS NOT NULL AND TRIM(category)<>'' ORDER BY category ASC");$categoryOptions=$cq->fetchAll(PDO::FETCH_COLUMN);}catch(Throwable $ignored){}}
+if(!$categoryOptions){try{$cq=$db->prepare("SELECT DISTINCT TRIM(category) AS category FROM bh_activities WHERE (organiser_id=? OR status='published') AND category IS NOT NULL AND TRIM(category)<>'' ORDER BY category ASC");$cq->execute([$oid]);$categoryOptions=$cq->fetchAll(PDO::FETCH_COLUMN);}catch(Throwable $ignored){}}
 if(!$categoryOptions)$categoryOptions=['Baby & toddler','Classes & groups','Music & singing','Sport & movement','Arts & crafts','Messy play','Dance','Outdoor activities','Family wellbeing','SEND & additional needs','Pregnancy & new parents','Other'];
 $venues=[];try{$vq=$db->query("SELECT id,venue_name,address,town,region,postcode,latitude,longitude FROM bh_venues WHERE venue_name IS NOT NULL AND TRIM(venue_name)<>'' ORDER BY town,venue_name");$venues=$vq->fetchAll();}catch(Throwable $ignored){}
 $tagMap=lpTableOptions($db,['bh_tags','bh_activity_tags'],['key','slug','id'],['name','label','title','tag']);
 $tagOptions=$tagMap?array_values($tagMap):[];
 if(!$tagOptions){
  try{
-  $tc=$db->query("SELECT DISTINCT TRIM(tags) AS tags FROM bh_activities WHERE tags IS NOT NULL AND TRIM(tags)<>'' ORDER BY tags ASC");
+  $tc=$db->prepare("SELECT DISTINCT TRIM(tags) AS tags FROM bh_activities WHERE (organiser_id=? OR status='published') AND tags IS NOT NULL AND TRIM(tags)<>'' ORDER BY tags ASC");$tc->execute([$oid]);
   foreach($tc->fetchAll(PDO::FETCH_COLUMN) as $raw){
    foreach(preg_split('/[,|]+/',(string)$raw) as $tag){$tag=trim($tag);if($tag!==''&&!in_array($tag,$tagOptions,true))$tagOptions[]=$tag;}
   }
@@ -142,21 +140,32 @@ lp(200,['ok'=>true,'organisation'=>array_merge($org,['login_email'=>$leaderEmail
 if($_SERVER['REQUEST_METHOD']!=='POST')lp(405,['ok'=>false,'error'=>'method_not_allowed']);
 if($_SERVER['REQUEST_METHOD']==='POST' && !empty($_FILES['image']) && ($_POST['action']??'')==='upload_activity_image'){
  $activityId=(int)($_POST['activity_id']??0); if($activityId<1)lp(422,['ok'=>false,'error'=>'activity_required','message'=>'Activity is required.']);
- $own=$db->prepare("SELECT id FROM bh_activities WHERE id=? AND organiser_id=? LIMIT 1");$own->execute([$activityId,$oid]);if(!$own->fetch())lp(404,['ok'=>false,'error'=>'activity_not_found','message'=>'Class not found.']);
+ if(!bh_leader_activity_owned($db,$oid,$activityId))lp(404,['ok'=>false,'error'=>'activity_not_found','message'=>'Class not found.']);
  $file=$_FILES['image'];if(($file['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_OK)lp(422,['ok'=>false,'error'=>'upload_failed','message'=>'The image could not be uploaded.']);
  if((int)$file['size']>5*1024*1024)lp(422,['ok'=>false,'error'=>'image_too_large','message'=>'Each image must be 5MB or smaller.']);
  $info=@getimagesize($file['tmp_name']);if(!$info)lp(422,['ok'=>false,'error'=>'invalid_image','message'=>'Please upload a JPG, PNG or WebP image.']);
  $mime=(string)($info['mime']??'');$ext=['image/jpeg'=>'jpg','image/png'=>'png','image/webp'=>'webp'][$mime]??null;if(!$ext)lp(422,['ok'=>false,'error'=>'invalid_image_type','message'=>'Please upload a JPG, PNG or WebP image.']);
  $dir=__DIR__.'/../uploads/activities';if(!is_dir($dir)&&!@mkdir($dir,0755,true))lp(500,['ok'=>false,'error'=>'upload_directory_failed','message'=>'The image upload folder could not be created.']);
- $name='activity-'.$activityId.'-'.bin2hex(random_bytes(8)).'.'.$ext;$path=$dir.'/'.$name;if(!move_uploaded_file($file['tmp_name'],$path))lp(500,['ok'=>false,'error'=>'upload_move_failed','message'=>'The image could not be saved.']);
- $url='uploads/activities/'.$name;
  $cols=[];$q=$db->prepare("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='bh_activities' AND COLUMN_NAME IN ('image_path','image_url','gallery_images')");$q->execute();foreach($q->fetchAll(PDO::FETCH_COLUMN) as $col)$cols[$col]=true;
+ // Keep existing legacy schema compatibility checks before the transaction.
  if(empty($cols['gallery_images'])){try{$db->exec("ALTER TABLE bh_activities ADD COLUMN gallery_images TEXT NULL");$cols['gallery_images']=true;}catch(Throwable $ignored){}}
- $row=$db->prepare("SELECT image_path".(isset($cols['image_url'])?",image_url":"").",gallery_images FROM bh_activities WHERE id=? LIMIT 1");$row->execute([$activityId]);$current=$row->fetch()?:[];
- $gallery=[];if(!empty($current['gallery_images'])){$decoded=json_decode((string)$current['gallery_images'],true);if(is_array($decoded))$gallery=$decoded;}if(count($gallery)>=$imageLimit){@unlink($path);lp(422,['ok'=>false,'error'=>'too_many_photos','message'=>'A listing can have no more than '.$imageLimit.' images.']);}$gallery[]=$url;
- if(isset($cols['image_path']) && empty($current['image_path']))$db->prepare("UPDATE bh_activities SET image_path=? WHERE id=?")->execute([$url,$activityId]);
- if(isset($cols['image_url']) && empty($current['image_url']))$db->prepare("UPDATE bh_activities SET image_url=? WHERE id=?")->execute([$url,$activityId]);
- if(isset($cols['gallery_images']))$db->prepare("UPDATE bh_activities SET gallery_images=? WHERE id=?")->execute([json_encode($gallery,JSON_UNESCAPED_SLASHES),$activityId]);
+ if(empty($cols['image_path'])||empty($cols['gallery_images']))lp(503,['ok'=>false,'error'=>'image_schema_unavailable']);
+ $name='activity-'.$activityId.'-'.bin2hex(random_bytes(8)).'.'.$ext;$path=$dir.'/'.$name;$url='uploads/activities/'.$name;
+ $moved=false;$commitAttempted=false;$db->beginTransaction();
+ try{
+  // Recheck ownership and lock the row before touching the file or gallery.
+  if(!bh_leader_activity_owned($db,$oid,$activityId,true)){$db->rollBack();lp(404,['ok'=>false,'error'=>'activity_not_found']);}
+  $row=$db->prepare("SELECT image_path".(isset($cols['image_url'])?",image_url":"").",gallery_images FROM bh_activities WHERE id=? AND organiser_id=? AND status<>'archived' LIMIT 1");$row->execute([$activityId,$oid]);$current=$row->fetch();
+  if(!$current){$db->rollBack();lp(404,['ok'=>false,'error'=>'activity_not_found']);}
+  $gallery=[];if(!empty($current['gallery_images'])){$decoded=json_decode((string)$current['gallery_images'],true);if(is_array($decoded))$gallery=$decoded;}
+  if(count($gallery)>=$imageLimit){$db->rollBack();lp(422,['ok'=>false,'error'=>'too_many_photos','message'=>'A listing can have no more than '.$imageLimit.' images.']);}
+  if(file_exists($path)||!move_uploaded_file($file['tmp_name'],$path)){$db->rollBack();lp(500,['ok'=>false,'error'=>'upload_move_failed','message'=>'The image could not be saved.']);}
+  $moved=true;$gallery[]=$url;
+  if(empty($current['image_path']))$db->prepare("UPDATE bh_activities SET image_path=? WHERE id=? AND organiser_id=? AND status<>'archived'")->execute([$url,$activityId,$oid]);
+  if(isset($cols['image_url'])&&empty($current['image_url']))$db->prepare("UPDATE bh_activities SET image_url=? WHERE id=? AND organiser_id=? AND status<>'archived'")->execute([$url,$activityId,$oid]);
+  $db->prepare("UPDATE bh_activities SET gallery_images=? WHERE id=? AND organiser_id=? AND status<>'archived'")->execute([json_encode($gallery,JSON_UNESCAPED_SLASHES),$activityId,$oid]);
+  $commitAttempted=true;$db->commit();
+ }catch(Throwable $e){if($db->inTransaction())$db->rollBack();if($moved&&!$commitAttempted&&!@unlink($path))error_log('BH leader activity image cleanup requires review');throw $e;}
  lp(201,['ok'=>true,'url'=>$url,'main'=>count($gallery)===1]);
 }
 if($_SERVER['REQUEST_METHOD']==='POST' && ($_POST['action']??'')==='import_csv'){
@@ -210,12 +219,22 @@ if($photos)$db->prepare("UPDATE bh_activities SET image_path=? WHERE id=?")->exe
   }
   if($errors){$db->rollBack();lp(422,['ok'=>false,'error'=>'csv_validation_failed','message'=>'No classes were imported because one or more rows contain errors.','errors'=>$errors]);}
   $db->commit();
- }catch(Throwable $e){if($db->inTransaction())$db->rollBack();lp(500,['ok'=>false,'error'=>'csv_import_failed','message'=>'The CSV could not be imported: '.$e->getMessage()]);}
+ }catch(Throwable $e){if($db->inTransaction())$db->rollBack();lp(500,['ok'=>false,'error'=>'csv_import_failed','message'=>'The CSV could not be imported.']);}
  lp(201,['ok'=>true,'message'=>$created.' class'.($created===1?'':'es').' imported successfully.','created'=>$created,'ids'=>$createdIds]);
 }
 
 $b=json_decode(file_get_contents('php://input'),true);if(!is_array($b))lp(400,['ok'=>false,'error'=>'invalid_json']);$action=$b['action']??'';
-if($action==='save_listing_photos'){$activityId=(int)($b['activity_id']??0);$photos=is_array($b['photos']??null)?array_values(array_unique(array_filter(array_map('trim',$b['photos'])))):[];if(count($photos)>$imageLimit)lp(422,['ok'=>false,'error'=>'too_many_photos','message'=>'Your plan allows up to '.$imageLimit.' photos.']);$own=$db->prepare("SELECT id FROM bh_activities WHERE id=? AND organiser_id=? LIMIT 1");$own->execute([$activityId,$oid]);if(!$own->fetch())lp(404,['ok'=>false,'error'=>'activity_not_found']);$q=$db->prepare("UPDATE bh_activities SET gallery_images=? WHERE id=?");$q->execute([json_encode($photos,JSON_UNESCAPED_SLASHES),$activityId]);if($photos)$db->prepare("UPDATE bh_activities SET image_path=? WHERE id=?")->execute([$photos[0],$activityId]);lp(200,['ok'=>true,'photos'=>$photos]);}
+if($action==='save_listing_photos'){
+ $activityId=(int)($b['activity_id']??0);$photos=is_array($b['photos']??null)?array_values(array_unique(array_filter(array_map('trim',$b['photos'])))):[];if(count($photos)>$imageLimit)lp(422,['ok'=>false,'error'=>'too_many_photos','message'=>'Your plan allows up to '.$imageLimit.' photos.']);
+ $db->beginTransaction();
+ try{
+  if(!bh_leader_activity_owned($db,$oid,$activityId,true)){$db->rollBack();lp(404,['ok'=>false,'error'=>'activity_not_found']);}
+  $q=$db->prepare("UPDATE bh_activities SET gallery_images=? WHERE id=? AND organiser_id=? AND status<>'archived'");$q->execute([json_encode($photos,JSON_UNESCAPED_SLASHES),$activityId,$oid]);
+  if($photos)$db->prepare("UPDATE bh_activities SET image_path=? WHERE id=? AND organiser_id=? AND status<>'archived'")->execute([$photos[0],$activityId,$oid]);
+  $db->commit();
+ }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+ lp(200,['ok'=>true,'photos'=>$photos]);
+}
 
 if($action==='save_profile_public'){
  $about=trim((string)($b['about_content']??''));$logo=trim((string)($b['logo_url']??''));$facebook=trim((string)($b['facebook_url']??''));$instagram=trim((string)($b['instagram_url']??''));$tiktok=trim((string)($b['tiktok_url']??''));
@@ -232,17 +251,18 @@ if($action==='save_terms'){
  lp(200,['ok'=>true,'message'=>'Your Terms & Conditions have been saved.','terms_content'=>$terms]);
 }
 if($action==='save_account'){
- $businessName=trim((string)($b['business_name']??''));$name=trim((string)($b['name']??''));$email=strtolower(trim((string)($b['email']??'')));$phone=trim((string)($b['phone']??''));$website=trim((string)($b['website']??''));
+ $businessName=trim((string)($b['business_name']??''));$name=trim((string)($b['name']??''));$email=array_key_exists('contact_email',$b)?strtolower(trim((string)$b['contact_email'])):null;$phone=trim((string)($b['phone']??''));$website=trim((string)($b['website']??''));
+ // Older clients must not silently change login identity or publish it as contact data.
+ if(isset($b['email'])&&strcasecmp(trim((string)$b['email']),(string)$roleUser['email'])!==0)lp(409,['ok'=>false,'error'=>'login_email_requires_verification','message'=>'Change your login email using the verified email change page. Refresh this profile to edit public contact details.']);
  if($businessName==='')lp(422,['ok'=>false,'error'=>'business_name_required','message'=>'Enter your class, business or organisation name.']);
  $length=static fn(string $value): int=>function_exists('mb_strlen')?mb_strlen($value):strlen($value);
  if($length($businessName)>190||$length($name)>160||$length($phone)>60||$length($website)>255)lp(422,['ok'=>false,'error'=>'profile_field_too_long','message'=>'One or more profile fields are too long.']);
- if(!filter_var($email,FILTER_VALIDATE_EMAIL)||strlen($email)>190)lp(422,['ok'=>false,'error'=>'invalid_email','message'=>'Enter a valid email address.']);
+ if($email!==null&&$email!==''&&(!filter_var($email,FILTER_VALIDATE_EMAIL)||strlen($email)>190))lp(422,['ok'=>false,'error'=>'invalid_email','message'=>'Enter a valid public contact email.']);
+ if($email!==null&&$email!==''&&strcasecmp($email,(string)($org['email']??''))!==0){$dupe=$db->prepare("SELECT id FROM bh_users WHERE LOWER(email)=LOWER(?) AND id<>? LIMIT 1");$dupe->execute([$email,$userId]);if($dupe->fetchColumn())lp(409,['ok'=>false,'error'=>'contact_email_conflict','message'=>'Choose a contact address not used by another Bubba Hub login.']);}
  if($website!==''&&(!filter_var($website,FILTER_VALIDATE_URL)||!in_array(strtolower((string)parse_url($website,PHP_URL_SCHEME)),['http','https'],true)))lp(422,['ok'=>false,'error'=>'invalid_website','message'=>'Enter a valid website address beginning with https:// or http://.']);
- $dupe=$db->prepare("SELECT id FROM bh_users WHERE LOWER(email)=LOWER(?) AND id<>? LIMIT 1");$dupe->execute([$email,$userId]);
- if($dupe->fetchColumn())lp(409,['ok'=>false,'error'=>'email_in_use','message'=>'That email address is already used by another Bubba Hub account.']);
  $columns=$db->query("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='bh_organisers'")->fetchAll(PDO::FETCH_COLUMN);
  $updates=['organisation_name'=>$businessName,'phone'=>$phone,'website'=>$website];
- if(in_array('email',$columns,true))$updates['email']=$email;
+ if($email!==null&&in_array('email',$columns,true))$updates['email']=$email;
  if($name!==''&&!array_intersect(['contact_name','name','display_name'],$columns))lp(503,['ok'=>false,'error'=>'contact_name_schema_missing','message'=>'The database needs the organiser contact-name update before this field can be saved. Please contact Bubba Hub support.']);
  $contactCol=null;foreach(['contact_name','name','display_name'] as $candidate){if(in_array($candidate,$columns,true)){$contactCol=$candidate;break;}}
  if($contactCol!==null)$updates[$contactCol]=$name;
@@ -250,27 +270,37 @@ if($action==='save_account'){
  try{
   $sets=[];$values=[];foreach($updates as $column=>$value){if(in_array($column,$columns,true)){$sets[]="`".$column."`=?";$values[]=$value;}}
   if($sets){$values[]=$oid;$db->prepare("UPDATE bh_organisers SET ".implode(',',$sets)." WHERE id=?")->execute($values);}
-  $db->prepare("UPDATE bh_users SET email=? WHERE id=?")->execute([$email,$userId]);
   $db->commit();
- }catch(Throwable $e){if($db->inTransaction())$db->rollBack();error_log('BH organiser profile save failed: '.$e->getMessage());lp(500,['ok'=>false,'error'=>'profile_save_failed','message'=>'Your profile could not be saved. Please try again.']);}
+ }catch(Throwable $e){if($db->inTransaction())$db->rollBack();error_log('BH organiser profile save failed');lp(500,['ok'=>false,'error'=>'profile_save_failed','message'=>'Your profile could not be saved. Please try again.']);}
  lp(200,['ok'=>true,'message'=>'Organiser profile details saved.']);
 }
 if($action==='change_password'){
- $current=(string)($b['current_password']??'');$new=(string)($b['new_password']??'');$confirm=(string)($b['confirm_password']??'');
- if(strlen($new)<8)lp(422,['ok'=>false,'error'=>'password_too_short','message'=>'Choose a password with at least 8 characters.']);if($new!==$confirm)lp(422,['ok'=>false,'error'=>'password_mismatch','message'=>'The passwords do not match.']);
- $q=$db->prepare("SELECT password_hash FROM bh_users WHERE id=? LIMIT 1");$q->execute([$userId]);$u=$q->fetch();if(!$u||!password_verify($current,(string)$u['password_hash']))lp(403,['ok'=>false,'error'=>'current_password_invalid','message'=>'Your current password is not correct.']);
- $db->prepare("UPDATE bh_users SET password_hash=? WHERE id=?")->execute([password_hash($new,PASSWORD_DEFAULT),$userId]);session_regenerate_id(true);$_SESSION['bh_user_id']=$userId;$_SESSION['bh_csrf']=bin2hex(random_bytes(24));lp(200,['ok'=>true,'csrf'=>$_SESSION['bh_csrf']??'','message'=>'Password changed successfully.']);
+ $current=$b['current_password']??null;$new=$b['new_password']??null;$confirm=$b['confirm_password']??null;
+ if(!is_string($current)||!is_string($new)||!is_string($confirm)||strlen($new)<8||strlen($new)>72)lp(422,['ok'=>false,'error'=>'invalid_password','message'=>'Choose a password between 8 and 72 bytes.']);if($new!==$confirm)lp(422,['ok'=>false,'error'=>'password_mismatch','message'=>'The passwords do not match.']);
+ $u=bh_customer_account($db,$userId);
+ if(!bh_customer_session_matches($_SESSION,$u)||!password_verify($current,(string)$u['password_hash']))lp(403,['ok'=>false,'error'=>'current_password_invalid','message'=>'Your current password is not correct or your session has changed.']);
+ $newHash=password_hash($new,PASSWORD_DEFAULT);
+ $q=$db->prepare("UPDATE bh_users SET password_hash=? WHERE id=? AND BINARY password_hash=BINARY ? AND status='active' AND role='leader'");
+ $q->execute([$newHash,$userId,$u['password_hash']]);
+ if($q->rowCount()!==1){bh_customer_clear();lp(401,['ok'=>false,'error'=>'session_credentials_changed','message'=>'Account details changed. Please sign in again.']);}
+ $u['password_hash']=$newHash;
+ if(!session_regenerate_id(true)||!bh_customer_bind($db,$userId,$u,'leader')){bh_customer_clear();lp(401,['ok'=>false,'error'=>'session_credentials_changed','message'=>'Password updated. Please sign in again.']);}
+ $_SESSION['bh_csrf']=bin2hex(random_bytes(24));lp(200,['ok'=>true,'csrf'=>$_SESSION['bh_csrf'],'message'=>'Password changed successfully. Other devices must sign in again.']);
 }
 if($action==='save_expertise'){
  $keys=is_array($b['topics']??null)?$b['topics']:[];$keys=array_values(array_filter(array_map('strval',$keys),fn($k)=>isset($expertiseTopics[$k])));
- $db->beginTransaction();try{$db->prepare("DELETE FROM bh_leader_expertise WHERE organiser_id=?")->execute([$oid]);$q=$db->prepare("INSERT INTO bh_leader_expertise (organiser_id,topic_key,enabled) VALUES (?,?,1)");foreach($keys as $k)$q->execute([$oid,$k]);$db->commit();}catch(Throwable $e){if($db->inTransaction())$db->rollBack();lp(500,['ok'=>false,'error'=>'expertise_save_failed','message'=>$e->getMessage()]);}
+ $db->beginTransaction();try{$db->prepare("DELETE FROM bh_leader_expertise WHERE organiser_id=?")->execute([$oid]);$q=$db->prepare("INSERT INTO bh_leader_expertise (organiser_id,topic_key,enabled) VALUES (?,?,1)");foreach($keys as $k)$q->execute([$oid,$k]);$db->commit();}catch(Throwable $e){if($db->inTransaction())$db->rollBack();lp(500,['ok'=>false,'error'=>'expertise_save_failed','message'=>'Expertise could not be saved.']);}
  lp(200,['ok'=>true,'expertise'=>$keys,'message'=>'Your support expertise has been saved.']);
 }
 if($action==='save_faq'){
- $id=(int)($b['id']??0);$question=trim((string)($b['question']??''));$answer=trim((string)($b['answer']??''));$status=in_array(($b['status']??'draft'),['draft','published'],true)?$b['status']:'draft';$activityId=($b['activity_id']??'')===''?null:(int)$b['activity_id'];$sort=(int)($b['sort_order']??0);
- if($question===''||$answer==='')lp(422,['ok'=>false,'error'=>'faq_content_required','message'=>'Add both a question and an answer.']);
- if($id){$q=$db->prepare("UPDATE bh_leader_faqs SET question=?,answer=?,status=?,activity_id=?,sort_order=? WHERE id=? AND organiser_id=?");$q->execute([$question,$answer,$status,$activityId,$sort,$id,$oid]);if(!$q->rowCount())lp(404,['ok'=>false,'error'=>'faq_not_found']);}
- else{if(!$isPro){$count=$db->prepare("SELECT COUNT(*) FROM bh_leader_faqs WHERE organiser_id=? AND status<>'archived'");$count->execute([$oid]);if((int)$count->fetchColumn()>=5)lp(403,['ok'=>false,'error'=>'faq_limit_reached','message'=>'Free leaders can add up to 5 FAQs. Upgrade to Pro for unlimited FAQs.']);}$q=$db->prepare("INSERT INTO bh_leader_faqs (organiser_id,activity_id,question,answer,status,sort_order) VALUES (?,?,?,?,?,?)");$q->execute([$oid,$activityId,$question,$answer,$status,$sort]);}
+ $id=(int)($b['id']??0);$question=trim((string)($b['question']??''));$answer=trim((string)($b['answer']??''));$status=in_array(($b['status']??'draft'),['draft','published'],true)?$b['status']:'draft';$rawActivity=$b['activity_id']??null;$activityId=null;$sort=(int)($b['sort_order']??0);
+ if($rawActivity!==null && $rawActivity!=='' && $rawActivity!==0 && $rawActivity!=='0'){
+  $activityId=filter_var($rawActivity,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if($activityId===false)lp(422,['ok'=>false,'error'=>'invalid_activity']);
+ }
+ if($id<0||$question===''||$answer==='')lp(422,['ok'=>false,'error'=>'faq_content_required','message'=>'Add both a question and an answer.']);
+ $result=bh_leader_write_faq($db,$userId,$oid,$isPro,$id,$activityId,$question,$answer,$status,$sort);
+ if(isset($result['error']))lp($result['status'],['ok'=>false,'error'=>$result['error'],'message'=>$result['error']==='faq_limit_reached'?'Free leaders can add up to 5 FAQs. Upgrade to Pro for unlimited FAQs.':'The requested record is not available.']);
  lp(200,['ok'=>true,'message'=>'FAQ saved.']);
 }
 if($action==='delete_faq'){
@@ -307,7 +337,7 @@ if($action==='add_option'){
 }
 if($action==='tag_suggestions'){
  $category=trim((string)($b['category']??''));$suggestions=[];
- if($category!==''){try{$q=$db->prepare("SELECT tags FROM bh_activities WHERE organiser_id<>? AND FIND_IN_SET(?, REPLACE(category, ', ', ',')) AND tags IS NOT NULL AND TRIM(tags)<>'' ORDER BY id DESC LIMIT 100");$q->execute([$oid,$category]);foreach($q->fetchAll(PDO::FETCH_COLUMN) as $raw){foreach(preg_split('/[,|]+/',(string)$raw) as $tag){$tag=trim($tag);if($tag!==''&&!in_array($tag,$suggestions,true))$suggestions[]=$tag;}}}catch(Throwable $ignored){}}
+ if($category!==''){try{$q=$db->prepare("SELECT tags FROM bh_activities WHERE organiser_id<>? AND status='published' AND FIND_IN_SET(?, REPLACE(category, ', ', ',')) AND tags IS NOT NULL AND TRIM(tags)<>'' ORDER BY id DESC LIMIT 100");$q->execute([$oid,$category]);foreach($q->fetchAll(PDO::FETCH_COLUMN) as $raw){foreach(preg_split('/[,|]+/',(string)$raw) as $tag){$tag=trim($tag);if($tag!==''&&!in_array($tag,$suggestions,true))$suggestions[]=$tag;}}}catch(Throwable $ignored){}}
  sort($suggestions,SORT_NATURAL|SORT_FLAG_CASE);lp(200,['ok'=>true,'suggestions'=>array_slice($suggestions,0,12)]);
 }
 if($action==='create_listing'){
@@ -339,7 +369,7 @@ if($countyExists){$q=$db->prepare("INSERT INTO bh_activities (title,slug,descrip
  }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
 }
 if($action==='save_class'){
- $id=(int)($b['id']??0);$title=trim((string)($b['title']??''));$description=trim((string)($b['description']??''));$category=trim((string)($b['category']??''));$age=trim((string)($b['age_range']??''));$accessibility=is_array($b['accessibility']??null)?array_values(array_filter(array_map('strval',$b['accessibility']))):[];$accessibilityJson=json_encode($accessibility,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);$price=($b['price_from']??'')===''?null:(float)$b['price_from'];$url=trim((string)($b['booking_url']??''));if($title==='')lp(422,['ok'=>false,'error'=>'title_required']);$q=$db->prepare("UPDATE bh_activities SET title=?,description=?,category=?,age_range=?,accessibility=?,price_from=?,booking_url=? WHERE id=? AND organiser_id=?");$q->execute([$title,$description,$category,$age,$accessibilityJson,$price,$url,$id,$oid]);if(!$q->rowCount())lp(404,['ok'=>false,'error'=>'class_not_found']);lp(200,['ok'=>true]);
+ $id=(int)($b['id']??0);$title=trim((string)($b['title']??''));$description=trim((string)($b['description']??''));$category=trim((string)($b['category']??''));$age=trim((string)($b['age_range']??''));$accessibility=is_array($b['accessibility']??null)?array_values(array_filter(array_map('strval',$b['accessibility']))):[];$accessibilityJson=json_encode($accessibility,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);$price=($b['price_from']??'')===''?null:(float)$b['price_from'];$url=trim((string)($b['booking_url']??''));if($title==='')lp(422,['ok'=>false,'error'=>'title_required']);$q=$db->prepare("UPDATE bh_activities SET title=?,description=?,category=?,age_range=?,accessibility=?,price_from=?,booking_url=? WHERE id=? AND organiser_id=? AND status<>'archived'");$q->execute([$title,$description,$category,$age,$accessibilityJson,$price,$url,$id,$oid]);if(!$q->rowCount())lp(404,['ok'=>false,'error'=>'class_not_found']);lp(200,['ok'=>true]);
 }
 if($action==='save_venue'){
  $id=(int)($b['id']??0);$fields=['venue_name','address','town','region','postcode','latitude','longitude','notes'];$vals=[];foreach($fields as $f)$vals[]=trim((string)($b[$f]??''));
@@ -370,4 +400,5 @@ if($action==='save_booking'){
  $id=(int)($b['id']??0);$status=$b['status']??'';if(!in_array($status,['reserved','confirmed','cancelled','attended'],true))lp(422,['ok'=>false,'error'=>'invalid_status']);$q=$db->prepare("UPDATE bh_booking_reservations br JOIN bh_booking_slots bs ON bs.id=br.slot_id JOIN bh_activities a ON a.id=bs.activity_id SET br.status=? WHERE br.id=? AND a.organiser_id=?");$q->execute([$status,$id,$oid]);if(!$q->rowCount())lp(404,['ok'=>false,'error'=>'booking_not_found']);lp(200,['ok'=>true]);
 }
 lp(400,['ok'=>false,'error'=>'unknown_action']);
-} catch (Throwable $e) {error_log('BH leader portal exception: '.$e->getMessage().' in '.$e->getFile().':'.$e->getLine());http_response_code(500);echo json_encode(['ok'=>false,'error'=>'leader_portal_error','message'=>'Leader portal encountered a server error.','diagnostic'=>'exception_at_line_'.$e->getLine()],JSON_UNESCAPED_SLASHES);exit;}
+} catch (Throwable $e) {error_log('BH leader portal exception');http_response_code(500);echo json_encode(['ok'=>false,'error'=>'leader_portal_error','message'=>'Leader portal encountered a server error.'],JSON_UNESCAPED_SLASHES);exit;}
+

@@ -16,16 +16,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
     volunteerDashboardReply(405, ['ok' => false, 'error' => 'method_not_allowed']);
 }
 
-if (session_status() !== PHP_SESSION_ACTIVE) {
-    session_name('BUBBAHUBSESSID');
-    session_set_cookie_params([
-        'path' => '/',
-        'httponly' => true,
-        'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
-        'samesite' => 'Lax',
-    ]);
-    session_start();
-}
+require_once __DIR__.'/user-session-policy.php'; bh_customer_session_guard();
 
 $userId = (int) ($_SESSION['bh_user_id'] ?? 0);
 if ($userId < 1) {
@@ -33,7 +24,7 @@ if ($userId < 1) {
 }
 
 try {
-    require __DIR__ . '/db.php';
+    require_once __DIR__ . '/db.php';
     $db = bh_mysql();
 
     $user = $db->prepare("SELECT role FROM bh_users WHERE id = ? AND status = 'active' LIMIT 1");

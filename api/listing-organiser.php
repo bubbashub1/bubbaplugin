@@ -11,16 +11,7 @@ function bh_listing_org_response(int $status, array $data): never {
 }
 
 function bh_listing_org_session(): void {
-    if (session_status() === PHP_SESSION_ACTIVE) return;
-    $secure = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
-    session_set_cookie_params([
-        'lifetime' => 0,
-        'path' => '/',
-        'secure' => $secure,
-        'httponly' => true,
-        'samesite' => 'Lax',
-    ]);
-    session_start();
+    require_once __DIR__.'/user-session-policy.php'; bh_customer_session_guard();
 }
 
 function bh_listing_org_column(PDO $db, string $table, string $column): bool {
@@ -33,7 +24,7 @@ function bh_listing_org_column(PDO $db, string $table, string $column): bool {
 }
 
 try {
-    require __DIR__ . '/db.php';
+    require_once __DIR__ . '/db.php';
     bh_listing_org_session();
     $db = bh_mysql();
 
