@@ -10,10 +10,13 @@ require_once __DIR__.'/user-session-policy.php'; bh_customer_session_guard();
 $leaderId=(int)($_SESSION['bh_user_id']??0);
 $isAdmin=false;
 if(!$leaderId){
- // Never reuse the customer session ID when opening the admin cookie.
- session_write_close();
- session_id('');
+ // Select only the dedicated admin cookie, never the customer session ID.
+ if(!session_write_close())fail(503,'Session unavailable');
  $_SESSION=[];
+ require_once __DIR__.'/admin-session-policy.php';
+ $adminCookie=$_COOKIE[BH_ADMIN_SESSION_NAME]??null;
+ if(!is_string($adminCookie)||preg_match('/\A[a-zA-Z0-9,-]{1,256}\z/',$adminCookie)!==1)fail(401,'admin_login_required');
+ session_id($adminCookie);
  require_once __DIR__.'/admin-session-guard.php';
  $isAdmin=true;
 }

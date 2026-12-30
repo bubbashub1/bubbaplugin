@@ -14,10 +14,11 @@ if (($argv[1]??'')==='child') {
     $_SERVER['HTTP_SEC_FETCH_SITE']='same-origin';
     if($route==='my-hub-avatar') $_GET=['view'=>'child_avatar','id'=>'1'];
     if($route==='leader-listing-import-admin-expired'){
-        session_name('BUBBAHUB_ADMINSESSID');session_start();
+        session_name('BUBBAHUB_ADMINSESSID');session_id(bin2hex(random_bytes(16)));session_start();
         $_SESSION=['bh_admin_authenticated'=>true,'bh_admin_last_activity'=>time()-1801];
         $_COOKIE['BUBBAHUB_ADMINSESSID']=session_id();
-        session_write_close();session_id('');$_SESSION=[];
+        if(!session_write_close())throw new RuntimeException('Could not persist admin fixture');
+        session_id(bin2hex(random_bytes(16)));$_SESSION=[];
     }
     session_name(BH_CUSTOMER_SESSION_NAME);session_start();
     $_SESSION=['bh_user_id'=>1,'bh_family_authenticated'=>true,'bh_csrf'=>'synthetic'];
@@ -84,7 +85,8 @@ try {
     }
     check(child($dir,'legacy','profile')['error']==='session_revoked','actual profile rejects unstamped session');
     check(child($dir,'legacy','leader-listing-import-admin-missing')['error']==='admin_login_required','import rejects unauthenticated admin fallback');
-    check(child($dir,'legacy','leader-listing-import-admin-expired')['error']==='admin_session_expired','import rejects expired separate admin session');
+    $expired=child($dir,'legacy','leader-listing-import-admin-expired');
+    check(($expired['error']??'')==='admin_session_expired','import rejects expired separate admin session (received '.($expired['error']??'none').')');
     check(child($dir,$proof,'bootstrap')['cleared']===true,'auth bootstrap clears stale identity');
     $fresh=bh_customer_account_proof($current);
     check(child($dir,$fresh,'guard')['id']===1,'freshly authenticated session accepted');
