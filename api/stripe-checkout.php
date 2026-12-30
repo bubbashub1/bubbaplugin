@@ -71,19 +71,8 @@ function bh_stripe_post(string $endpoint, array $params, string $secret): array 
 }
 
 try {
-    require __DIR__ . '/db.php';
-    if (session_status() !== PHP_SESSION_ACTIVE) {
-        $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-            || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
-        ini_set('session.use_strict_mode', '1');
-        ini_set('session.use_only_cookies', '1');
-        session_name('BUBBAHUBSESSID');
-        session_set_cookie_params([
-            'lifetime'=>0, 'path'=>'/', 'secure'=>$secure,
-            'httponly'=>true, 'samesite'=>'Lax',
-        ]);
-        session_start();
-    }
+    require_once __DIR__ . '/db.php';
+    require_once __DIR__.'/user-session-policy.php'; bh_customer_session_guard();
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
         bh_stripe_response(405, ['ok'=>false,'message'=>'POST required.']);
     }

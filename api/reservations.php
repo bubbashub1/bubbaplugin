@@ -31,7 +31,7 @@ if($name===''||!filter_var($email,FILTER_VALIDATE_EMAIL)||$activityId<1||!$conse
  exit;
 }
 
-require __DIR__ . '/db.php';
+require_once __DIR__ . '/db.php';
 $db=bh_mysql();
 // Always resolve the organiser email from the saved activity. Never trust a
 // browser-supplied organiser email for reservation delivery.
@@ -49,7 +49,7 @@ $activity=$activity!==''?$activity:(string)$activityRow['title'];
 // If a signed-in family selected a child profile, verify ownership before
 // attaching the child to the reservation snapshot.
 $sessionUserId=0;
-if(session_status()!==PHP_SESSION_ACTIVE){session_start();}
+require_once __DIR__.'/user-session-policy.php'; bh_customer_session_guard();
 $sessionUserId=(int)($_SESSION['bh_user_id']??0);
 if($childId>0){
  if($sessionUserId<1){http_response_code(403);echo json_encode(['ok'=>false,'error'=>'Please sign in to use a saved child profile.']);exit;}

@@ -50,6 +50,7 @@ function bh_auth_response(int $status, array $data): void {
 require_once __DIR__.'/turnstile-settings.php';
 require_once __DIR__.'/account-recovery.php';
 require_once __DIR__.'/email-verification-policy.php';
+require_once __DIR__.'/user-session-policy.php';
 
 /** Verify email/password registrations with Cloudflare Turnstile when configured. */
 function bh_turnstile_registration_verify(array $body): void {
@@ -373,7 +374,7 @@ function bh_prepare_auth_session(): void {
     }
 }
 
-function bh_login_session(int $userId, string $ctx): void {
+function bh_login_session(int $userId, string $ctx, ?array $expected = null): void {
     // Never mark a session authenticated unless it has a real persisted account ID.
     // An empty/zero ID produces the exact failure where the Family flag is true
     // but the next request cannot resolve a user.
@@ -383,7 +384,10 @@ function bh_login_session(int $userId, string $ctx): void {
 
     // The anonymous session is rotated before authentication by
     // bh_prepare_auth_session(); do not change the cookie during login.
-    $_SESSION['bh_user_id'] = $userId;
+    if (!bh_customer_bind(bh_mysql(),$userId,$expected,$ctx)) {
+        bh_customer_clear();
+        bh_auth_response(401,['ok'=>false,'error'=>'session_credentials_changed','message'=>'Account details changed. Please sign in again.']);
+    }
     unset($_SESSION['bh_family_authenticated'], $_SESSION['bh_leader_authenticated']);
     if ($ctx === 'leader') $_SESSION['bh_leader_authenticated'] = true;
     else $_SESSION['bh_family_authenticated'] = true;
@@ -575,24 +579,8 @@ function bh_social_response(array $user, bool $isNew, string $ctx, string $provi
 try {
     require __DIR__ . '/db.php';
 
-    $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
-
-    if (session_status() !== PHP_SESSION_ACTIVE) {
-        // Keep Bubba Hub's family session separate from WordPress or other PHP apps
-        // sharing the same domain, so another application cannot overwrite PHPSESSID.
-        ini_set('session.use_strict_mode', '1');
-        ini_set('session.use_only_cookies', '1');
-        session_name('BUBBAHUBSESSID');
-        session_set_cookie_params([
-            'lifetime' => 0,
-            'path' => '/',
-            'secure' => $secure,
-            'httponly' => true,
-            'samesite' => 'Lax',
-        ]);
-        session_start();
-    }
+    // Legacy sessions must sign in again; anonymous bootstrap still works.
+    bh_customer_session_guard(false);
 
     // Rotate anonymous sessions before sign-in begins, while the browser can
     // receive and store the replacement cookie independently of the login POST.
@@ -856,7 +844,7 @@ try {
         if ($userId < 1 || empty($_SESSION['bh_family_authenticated'])) {
             bh_auth_response(401, ['ok'=>false,'error'=>'login_required','message'=>'Sign in to your Bubba Hub account first.']);
         }
-        $stmt=$db->prepare("SELECT id,email,role,status,email_verified_at FROM bh_users WHERE id=? LIMIT 1");
+        $stmt=$db->prepare("SELECT id,email,role,status,email_verified_at,password_hash FROM bh_users WHERE id=? LIMIT 1");
         $stmt->execute([$userId]);
         $user=$stmt->fetch(PDO::FETCH_ASSOC);
         if (!$user || $user['status']!=='active') bh_auth_response(403,['ok'=>false,'message'=>'Your account is not active.']);
@@ -873,6 +861,11 @@ try {
             $update->execute([$userId]);
             if ($update->rowCount()!==1) throw new RuntimeException('Account was changed during upgrade.');
             $db->commit();
+            $user['role']='leader';
+            if (!bh_customer_bind($db,$userId,$user)) {
+                bh_customer_clear();
+                bh_auth_response(401,['ok'=>false,'error'=>'session_credentials_changed','message'=>'Your leader profile was created. Please sign in again.']);
+            }
             $_SESSION['bh_family_authenticated']=true;
             $_SESSION['bh_leader_authenticated']=true;
             bh_auth_response(200,['ok'=>true,'organiser_id'=>$organiserId,'message'=>'Your leader profile has been created and is pending review.']);
@@ -986,11 +979,15 @@ try {
 
         if (password_needs_rehash((string)$user['password_hash'], PASSWORD_DEFAULT)) {
             try {
-                $db->prepare("UPDATE bh_users SET password_hash=? WHERE id=?")->execute([password_hash($password, PASSWORD_DEFAULT), (int)$user['id']]);
+                $newHash=password_hash($password,PASSWORD_DEFAULT);
+                $q=$db->prepare("UPDATE bh_users SET password_hash=? WHERE id=? AND BINARY password_hash=BINARY ? AND status='active'");
+                $q->execute([$newHash,(int)$user['id'],$user['password_hash']]);
+                if ($q->rowCount()!==1) bh_auth_response(401,['ok'=>false,'error'=>'session_credentials_changed','message'=>'Account details changed. Please sign in again.']);
+                $user['password_hash']=$newHash;
             } catch (Throwable $ignored) {}
         }
 
-        bh_login_session((int)$user['id'], $authContext);
+        bh_login_session((int)$user['id'], $authContext, $user);
 
         bh_auth_response(200, [
             'ok' => true,
@@ -1301,7 +1298,7 @@ try {
             }
         }
 
-        bh_login_session($newUserId, 'family');
+        bh_login_session($newUserId, 'family',['id'=>$newUserId,'email'=>$email,'password_hash'=>$values[1],'role'=>'family','status'=>'active']);
         $welcomeEmailSent = bh_send_family_welcome($email, $firstName);
 
         bh_auth_response(201, [

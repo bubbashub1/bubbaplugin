@@ -15,7 +15,7 @@ register_shutdown_function(static function (): void {
 try {
 require_once __DIR__.'/db.php';
 require_once __DIR__.'/mailer.php';
-if(session_status()!==PHP_SESSION_ACTIVE){session_name('BUBBAHUBSESSID');session_start();}
+require_once __DIR__.'/user-session-policy.php'; bh_customer_session_guard();
 function lp(int $s,array $d): void{http_response_code($s);echo json_encode($d,JSON_UNESCAPED_SLASHES);exit;}
 function lpEnsureExpertise(PDO $db): void{
  try{$db->exec("CREATE TABLE IF NOT EXISTS bh_leader_expertise (organiser_id BIGINT UNSIGNED NOT NULL, topic_key VARCHAR(80) NOT NULL, enabled TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (organiser_id,topic_key), INDEX idx_leader_expertise_topic (topic_key)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");}catch(Throwable $ignored){}
@@ -256,10 +256,17 @@ if($action==='save_account'){
  lp(200,['ok'=>true,'message'=>'Organiser profile details saved.']);
 }
 if($action==='change_password'){
- $current=(string)($b['current_password']??'');$new=(string)($b['new_password']??'');$confirm=(string)($b['confirm_password']??'');
- if(strlen($new)<8)lp(422,['ok'=>false,'error'=>'password_too_short','message'=>'Choose a password with at least 8 characters.']);if($new!==$confirm)lp(422,['ok'=>false,'error'=>'password_mismatch','message'=>'The passwords do not match.']);
- $q=$db->prepare("SELECT password_hash FROM bh_users WHERE id=? LIMIT 1");$q->execute([$userId]);$u=$q->fetch();if(!$u||!password_verify($current,(string)$u['password_hash']))lp(403,['ok'=>false,'error'=>'current_password_invalid','message'=>'Your current password is not correct.']);
- $db->prepare("UPDATE bh_users SET password_hash=? WHERE id=?")->execute([password_hash($new,PASSWORD_DEFAULT),$userId]);session_regenerate_id(true);$_SESSION['bh_user_id']=$userId;$_SESSION['bh_csrf']=bin2hex(random_bytes(24));lp(200,['ok'=>true,'csrf'=>$_SESSION['bh_csrf']??'','message'=>'Password changed successfully.']);
+ $current=$b['current_password']??null;$new=$b['new_password']??null;$confirm=$b['confirm_password']??null;
+ if(!is_string($current)||!is_string($new)||!is_string($confirm)||strlen($new)<8||strlen($new)>72)lp(422,['ok'=>false,'error'=>'invalid_password','message'=>'Choose a password between 8 and 72 bytes.']);if($new!==$confirm)lp(422,['ok'=>false,'error'=>'password_mismatch','message'=>'The passwords do not match.']);
+ $u=bh_customer_account($db,$userId);
+ if(!bh_customer_session_matches($_SESSION,$u)||!password_verify($current,(string)$u['password_hash']))lp(403,['ok'=>false,'error'=>'current_password_invalid','message'=>'Your current password is not correct or your session has changed.']);
+ $newHash=password_hash($new,PASSWORD_DEFAULT);
+ $q=$db->prepare("UPDATE bh_users SET password_hash=? WHERE id=? AND BINARY password_hash=BINARY ? AND status='active' AND role='leader'");
+ $q->execute([$newHash,$userId,$u['password_hash']]);
+ if($q->rowCount()!==1){bh_customer_clear();lp(401,['ok'=>false,'error'=>'session_credentials_changed','message'=>'Account details changed. Please sign in again.']);}
+ $u['password_hash']=$newHash;
+ if(!session_regenerate_id(true)||!bh_customer_bind($db,$userId,$u,'leader')){bh_customer_clear();lp(401,['ok'=>false,'error'=>'session_credentials_changed','message'=>'Password updated. Please sign in again.']);}
+ $_SESSION['bh_csrf']=bin2hex(random_bytes(24));lp(200,['ok'=>true,'csrf'=>$_SESSION['bh_csrf'],'message'=>'Password changed successfully. Other devices must sign in again.']);
 }
 if($action==='save_expertise'){
  $keys=is_array($b['topics']??null)?$b['topics']:[];$keys=array_values(array_filter(array_map('strval',$keys),fn($k)=>isset($expertiseTopics[$k])));

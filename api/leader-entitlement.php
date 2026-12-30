@@ -5,7 +5,7 @@ header('Cache-Control: no-store');
 function entReply(int $code,array $value):never{http_response_code($code);echo json_encode($value);exit;}
 try{
 require_once __DIR__.'/db.php';
-if(session_status()!==PHP_SESSION_ACTIVE){session_name('BUBBAHUBSESSID');session_start();}
+require_once __DIR__.'/user-session-policy.php'; bh_customer_session_guard();
 $uid=(int)($_SESSION['bh_user_id']??0);if(!$uid)entReply(401,['ok'=>false,'is_pro'=>false]);
 $db=bh_mysql();$q=$db->prepare("SELECT role,status,email FROM bh_users WHERE id=?");$q->execute([$uid]);$u=$q->fetch();
 if(!$u||$u['role']!=='leader'||$u['status']!=='active')entReply(403,['ok'=>false,'is_pro'=>false]);

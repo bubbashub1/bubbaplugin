@@ -5,7 +5,7 @@ header('Cache-Control: no-store');
 function fail(int $code,string $error): never {http_response_code($code);echo json_encode(['ok'=>false,'error'=>$error]);exit;}
 if($_SERVER['REQUEST_METHOD']!=='POST')fail(405,'POST required');
 if(strtolower((string)($_SERVER['HTTP_SEC_FETCH_SITE']??''))==='cross-site')fail(403,'Cross-site requests are not permitted');
-session_name('BUBBAHUBSESSID');session_start();
+require_once __DIR__.'/user-session-policy.php'; bh_customer_session_guard();
 $leaderId=(int)($_SESSION['bh_user_id']??0);
 $isAdmin=false;
 if(!$leaderId){

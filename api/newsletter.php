@@ -96,7 +96,7 @@ function bh_newsletter_send(PDO $db, array $user, string $frequency, bool $force
 }
 
 try {
-    require __DIR__.'/db.php';
+    require_once __DIR__.'/db.php';
     $db=bh_mysql();
     $db->exec("CREATE TABLE IF NOT EXISTS bh_user_preferences (
       user_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
@@ -120,10 +120,7 @@ try {
     $db->exec("ALTER TABLE bh_user_preferences ADD COLUMN IF NOT EXISTS newsletter_last_sent_at DATETIME NULL");
 
     $secure=(!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off');
-    if(session_status()!==PHP_SESSION_ACTIVE) {
-        session_set_cookie_params(['lifetime'=>0,'path'=>'/','secure'=>$secure,'httponly'=>true,'samesite'=>'Lax']);
-        session_start();
-    }
+    require_once __DIR__.'/user-session-policy.php'; bh_customer_session_guard();
     if(!isset($_SESSION['bh_csrf'])) $_SESSION['bh_csrf']=bin2hex(random_bytes(24));
     $userId=(int)($_SESSION['bh_user_id']??0);
 
