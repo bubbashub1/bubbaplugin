@@ -232,17 +232,19 @@ if($action==='save_terms'){
  lp(200,['ok'=>true,'message'=>'Your Terms & Conditions have been saved.','terms_content'=>$terms]);
 }
 if($action==='save_account'){
- $businessName=trim((string)($b['business_name']??''));$name=trim((string)($b['name']??''));$email=strtolower(trim((string)($b['email']??'')));$phone=trim((string)($b['phone']??''));$website=trim((string)($b['website']??''));
+ $businessName=trim((string)($b['business_name']??''));$name=trim((string)($b['name']??''));$email=array_key_exists('contact_email',$b)?strtolower(trim((string)$b['contact_email'])):null;$phone=trim((string)($b['phone']??''));$website=trim((string)($b['website']??''));
+ // Older clients must not silently change login identity or publish it as contact data.
+ if(isset($b['email'])&&strcasecmp(trim((string)$b['email']),(string)$roleUser['email'])!==0)lp(409,['ok'=>false,'error'=>'login_email_requires_verification','message'=>'Change your login email using the verified email change page. Refresh this profile to edit public contact details.']);
  if($businessName==='')lp(422,['ok'=>false,'error'=>'business_name_required','message'=>'Enter your class, business or organisation name.']);
  $length=static fn(string $value): int=>function_exists('mb_strlen')?mb_strlen($value):strlen($value);
  if($length($businessName)>190||$length($name)>160||$length($phone)>60||$length($website)>255)lp(422,['ok'=>false,'error'=>'profile_field_too_long','message'=>'One or more profile fields are too long.']);
- if(!filter_var($email,FILTER_VALIDATE_EMAIL)||strlen($email)>190)lp(422,['ok'=>false,'error'=>'invalid_email','message'=>'Enter a valid email address.']);
+ if($email!==null&&$email!==''&&(!filter_var($email,FILTER_VALIDATE_EMAIL)||strlen($email)>190))lp(422,['ok'=>false,'error'=>'invalid_email','message'=>'Enter a valid public contact email.']);
+ if($email!==null&&!$hasOrgUserId&&strcasecmp($email,(string)($org['email']??''))!==0)lp(409,['ok'=>false,'error'=>'legacy_organiser_requires_review','message'=>'Contact support to update the address on this legacy organiser record.']);
+ if($email!==null&&$email!==''&&strcasecmp($email,(string)($org['email']??''))!==0){$dupe=$db->prepare("SELECT id FROM bh_users WHERE LOWER(email)=LOWER(?) AND id<>? LIMIT 1");$dupe->execute([$email,$userId]);if($dupe->fetchColumn())lp(409,['ok'=>false,'error'=>'contact_email_conflict','message'=>'Choose a contact address not used by another Bubba Hub login.']);}
  if($website!==''&&(!filter_var($website,FILTER_VALIDATE_URL)||!in_array(strtolower((string)parse_url($website,PHP_URL_SCHEME)),['http','https'],true)))lp(422,['ok'=>false,'error'=>'invalid_website','message'=>'Enter a valid website address beginning with https:// or http://.']);
- $dupe=$db->prepare("SELECT id FROM bh_users WHERE LOWER(email)=LOWER(?) AND id<>? LIMIT 1");$dupe->execute([$email,$userId]);
- if($dupe->fetchColumn())lp(409,['ok'=>false,'error'=>'email_in_use','message'=>'That email address is already used by another Bubba Hub account.']);
  $columns=$db->query("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='bh_organisers'")->fetchAll(PDO::FETCH_COLUMN);
  $updates=['organisation_name'=>$businessName,'phone'=>$phone,'website'=>$website];
- if(in_array('email',$columns,true))$updates['email']=$email;
+ if($email!==null&&in_array('email',$columns,true))$updates['email']=$email;
  if($name!==''&&!array_intersect(['contact_name','name','display_name'],$columns))lp(503,['ok'=>false,'error'=>'contact_name_schema_missing','message'=>'The database needs the organiser contact-name update before this field can be saved. Please contact Bubba Hub support.']);
  $contactCol=null;foreach(['contact_name','name','display_name'] as $candidate){if(in_array($candidate,$columns,true)){$contactCol=$candidate;break;}}
  if($contactCol!==null)$updates[$contactCol]=$name;
@@ -250,7 +252,6 @@ if($action==='save_account'){
  try{
   $sets=[];$values=[];foreach($updates as $column=>$value){if(in_array($column,$columns,true)){$sets[]="`".$column."`=?";$values[]=$value;}}
   if($sets){$values[]=$oid;$db->prepare("UPDATE bh_organisers SET ".implode(',',$sets)." WHERE id=?")->execute($values);}
-  $db->prepare("UPDATE bh_users SET email=? WHERE id=?")->execute([$email,$userId]);
   $db->commit();
  }catch(Throwable $e){if($db->inTransaction())$db->rollBack();error_log('BH organiser profile save failed: '.$e->getMessage());lp(500,['ok'=>false,'error'=>'profile_save_failed','message'=>'Your profile could not be saved. Please try again.']);}
  lp(200,['ok'=>true,'message'=>'Organiser profile details saved.']);
