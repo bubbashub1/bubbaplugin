@@ -21,6 +21,9 @@
   body:not(.bh-admin):not(.bh-home) > header.bh-site-header {
     width: calc(100% + 2 * var(--bh-public-page-gutter, 0px)) !important;
     margin-inline: calc(-1 * var(--bh-public-page-gutter, 0px)) !important;
+    /* A small strip of the page background separates the nav from flush banners.
+       The homepage already has its own generous hero spacing. */
+    margin-block-end: clamp(8px, 1.1vw, 15px) !important;
   }
 
   body:not(.bh-admin) .bh-site-header .bh-header-inner {
