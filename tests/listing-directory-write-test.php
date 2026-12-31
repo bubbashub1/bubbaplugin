@@ -191,7 +191,7 @@ if(getenv('LISTING_CHECKER_TEST_MYSQL')==='1'){
 
     // Sanitised fixture based on the real staging table shapes (not actual directory records).
     $db->exec("ALTER TABLE bh_activities MODIFY organiser_id BIGINT UNSIGNED NULL, ADD price DECIMAL(10,2) NULL, ADD price_type ENUM('per_session','free') NOT NULL DEFAULT 'per_session'");
-    $db->exec("ALTER TABLE bh_venues MODIFY activity_id BIGINT UNSIGNED NULL");
+    $db->exec("ALTER TABLE bh_venues ADD COLUMN activity_id BIGINT UNSIGNED NULL");
     $db->exec("ALTER TABLE bh_activity_schedules MODIFY venue_id BIGINT UNSIGNED NULL");
     $db->exec("ALTER TABLE bh_sessions ADD price DECIMAL(10,2) NULL");
     $stageDraft=bh_listing_discovery_draft_input(['title'=>'Fixture unassigned draft','organiser_name'=>'Proposed fixture organiser','organiser_website'=>'https://example.org/new-org','venue_name'=>'Fixture new venue','venue_town'=>'Exeter','venue_postcode'=>'EX1 1AA']);
