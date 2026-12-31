@@ -27,6 +27,10 @@ if(getenv('LISTING_CHECKER_TEST_MYSQL')==='1'){
     $db->exec("INSERT INTO bh_activities (organiser_id,title,slug,status) VALUES (1,'Existing class','existing-class','published'),(1,'Other class','other-class','published')");
     $db->exec("INSERT INTO bh_venues (activity_id,venue_name,town) VALUES (1,'First hall','Exeter'),(2,'Other hall','Exeter')");
 
+    // Actual eWebAll venue shape also requires a separate modern name.
+    $db->exec("ALTER TABLE bh_venues ADD COLUMN name VARCHAR(255) NOT NULL DEFAULT 'fixture', ADD COLUMN status ENUM('draft','published','archived') NOT NULL DEFAULT 'published'");
+    $db->exec("ALTER TABLE bh_venues ALTER COLUMN name DROP DEFAULT");
+
     $draft=bh_listing_discovery_draft_input(['title'=>'New craft group','organiser_id'=>'1','website'=>'https://example.org/craft','venue_name'=>'Craft hall','venue_town'=>'Exeter','venue_address'=>'10 High Street']);
     $db->beginTransaction();$created=bh_listing_create_discovery_draft($db,123,$draft);$db->commit();
     $aid=$created['activity_id'];$vid=$created['venue_id'];
@@ -34,6 +38,15 @@ if(getenv('LISTING_CHECKER_TEST_MYSQL')==='1'){
     check($created['retained_draft_fields']===['website'],'Unsupported activity website preserved for review');
     check($db->query('SELECT status FROM bh_activities WHERE id='.(int)$aid)->fetchColumn()==='draft','Discovery never publishes');
     check((int)$db->query('SELECT activity_id FROM bh_venues WHERE id='.(int)$vid)->fetchColumn()===$aid,'Venue belongs to newly created activity');
+    check($db->query('SELECT name FROM bh_venues WHERE id='.(int)$vid)->fetchColumn()==='Craft hall','Required eWebAll name mirrors venue_name');
+    $visibility=bh_listing_public_venue_predicate(bh_listing_directory_schema($db));
+    check((int)$db->query('SELECT COUNT(*) FROM bh_venues v WHERE v.id='.(int)$vid.$visibility)->fetchColumn()===0,'Draft-owned venue excluded from public index');
+    $db->exec("UPDATE bh_activities SET status='published' WHERE id=".(int)$aid);
+    check((int)$db->query('SELECT COUNT(*) FROM bh_venues v WHERE v.id='.(int)$vid.$visibility)->fetchColumn()===1,'Published activity makes its venue visible');
+    $db->exec("UPDATE bh_activities SET status='draft' WHERE id=".(int)$aid);
+    $db->prepare('INSERT INTO bh_activity_venues(activity_id,venue_id) VALUES (2,?)')->execute([$vid]);
+    check((int)$db->query('SELECT COUNT(*) FROM bh_venues v WHERE v.id='.(int)$vid.$visibility)->fetchColumn()===1,'Published shared link keeps venue visible even when original owner is draft');
+    $db->prepare('DELETE FROM bh_activity_venues WHERE activity_id=2 AND venue_id=?')->execute([$vid]);
     check($db->query('SELECT website FROM bh_organisers WHERE id=1')->fetchColumn()==='https://example.org/original','Existing organiser unchanged');
 
     $new=bh_listing_discovery_draft_input(['title'=>'New toddler group','organiser_name'=>'New organiser','organiser_website'=>'https://example.org/new']);
@@ -170,6 +183,11 @@ if(getenv('LISTING_CHECKER_TEST_MYSQL')==='1'){
     check(count($savedBatch)===2&&array_column($savedBatch,'table')===['bh_activity_schedules','bh_activity_schedules'],'Shared venues receive only activity-specific modern schedule rows');
     check((int)$db->query('SELECT COUNT(*) FROM bh_activity_schedules WHERE activity_id='.$batchId)->fetchColumn()===2,'Both reviewed sessions saved atomically');
     rejects(fn()=>$batchRun([$first,$second]),'Cannot replace an already-populated timetable');
+
+    $db->exec('ALTER TABLE bh_organisers DROP COLUMN slug, DROP COLUMN status');
+    $before=(int)$db->query('SELECT COUNT(*) FROM bh_organisers')->fetchColumn();
+    $db->beginTransaction();rejects(fn()=>bh_listing_create_discovery_draft($db,999,bh_listing_discovery_draft_input(['title'=>'Private new class','organiser_name'=>'Unknown organiser'])),'Legacy organiser without status cannot be created publicly');$db->rollBack();
+    check((int)$db->query('SELECT COUNT(*) FROM bh_organisers')->fetchColumn()===$before,'Unreviewable organiser creation leaves existing rows unchanged');
 
 }
 echo "Directory draft, confirmed timetable, related record and discovery archive tests passed\n";

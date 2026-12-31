@@ -36,6 +36,11 @@ try {
     $readiness=bh_listing_directory_readiness($report);
     $add('Directory relationship and checker schema compatibility',$readiness['schema_compatible']?'pass':'fail',$readiness['schema_compatible']?'Required directory and checker relationships are present':implode('; ',$readiness['issues']));
 
+    $writeIssues=$readiness['directory_write_issues'];
+    $add('Directory write storage and identity',$readiness['directory_write_compatible']?'pass':'fail',
+        $readiness['directory_write_compatible']?'InnoDB base tables and generated identities verified':implode('; ',array_merge($readiness['issues'],$writeIssues)));
+    $add('Private new organiser creation',$readiness['private_new_organiser_supported']?'pass':'warning',
+        $readiness['private_new_organiser_supported']?'Draft organiser columns available':'Keep new organiser evidence in review or select an existing organiser; no private organiser status column');
     $tables=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
     $tableSet=array_fill_keys($tables,true);
     $add('Source table bh_activities',isset($tableSet['bh_activities'])?'pass':'fail',isset($tableSet['bh_activities'])?'Source listing table found':'Required source listing table is missing');

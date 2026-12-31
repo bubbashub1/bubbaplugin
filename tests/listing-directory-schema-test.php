@@ -11,6 +11,18 @@ check(bh_listing_schedule_projection([], $legacy, ['id'])===[],'Shared venues al
 check(count(bh_listing_schedule_projection(['activity_id','venue_id','day_of_week','start_time'],[],['id']))===2,'Modern schedules do not require an active column');
 check(!bh_listing_directory_readiness([])['schema_compatible'],'Missing metadata must not report compatibility');
 
+// Metadata from the reported staging shape, with no real host or records.
+$legacyType=['columns'=>[['name'=>'check_type','type'=>"enum('health','discovery')"]]];
+$newType=['columns'=>[['name'=>'check_type','type'=>"enum('health','discovery','research')"]]];
+check(count(bh_listing_research_type_issues(['bh_listing_check_runs'=>$legacyType,'bh_listing_check_findings'=>$legacyType]))===2,'Existing eWebAll enum blocks research');
+check(bh_listing_research_type_issues(['bh_listing_check_runs'=>$newType,'bh_listing_check_findings'=>$newType])===[],'Additive enum enables research storage');
+check(count(bh_listing_research_type_issues(['bh_listing_check_runs'=>$newType]))===1,'Missing findings type blocks research');
+$view=['exists'=>true,'table_type'=>'VIEW','engine'=>null,'columns'=>[['name'=>'id','key'=>'','extra'=>'']]];
+$base=['exists'=>true,'table_type'=>'BASE TABLE','engine'=>'InnoDB','columns'=>[['name'=>'id','key'=>'PRI','extra'=>'auto_increment']]];
+check(count(bh_listing_directory_write_issues(['bh_activities'=>$view]))===1,'View cannot be treated as writable directory storage');
+check(bh_listing_directory_write_issues(['bh_activities'=>$base])===[],'InnoDB base with generated identity passes metadata check');
+$base['columns'][0]['extra']='';
+check(count(bh_listing_directory_write_issues(['bh_activities'=>$base]))===1,'Missing auto increment is a write compatibility blocker');
 // Run SQL projections only against the disposable loopback CI database. No
 // application connector, environment credentials, network hosts, or real rows.
 // Use ordinary fixture tables in the throwaway CI database: MySQL cannot

@@ -89,3 +89,30 @@ Do not enable any worker or schedule any cron as part of readiness.
 5. Verify hosting denies direct child image URLs, and owner-authorised image
    requests work. Confirm permissions and rollback path. Then decide staging
    release separately. Production and archived Expo remain out of scope.
+
+## 31 December staging column-export comparison
+
+The supplied staging schema export (metadata only) contains all five checker
+structures and both legacy and modern timetable relationships. Runs and findings
+currently use `ENUM('health','discovery')`; the existing additive research-type
+migration is required, not a broad reinstall. Queue enum remains unchanged.
+Research now refuses to claim a run or advance its cursor if storage is not ready;
+admin enable/resume/run-now requests fail clearly until that prerequisite is met.
+Existing settings and histories must be preserved. The migration was not run.
+
+The existing venue table requires both naming conventions: `name` is non-null
+without a default while `venue_name` is the legacy field. Discovery writes both
+when installed (or the supported field on older schemas). The public venue index
+excludes a venue owned only by an unpublished activity until publishing. The
+organiser table lacks `slug` and `status`; retain new-organiser evidence privately
+in the finding or select an existing organiser. Do not add speculative fields or
+create a publicly visible organiser to circumvent a draft requirement.
+
+The staging export shows blank COLUMN_KEY and EXTRA for core activities, organisers,
+venues, sessions, schedules and users, unlike WordPress. This is a serious
+write-isolation question, not proof of missing keys: those objects may be views.
+The updated diagnostic reports TABLE_TYPE, ENGINE and identity metadata; it
+separately flags unsafe write storage. Do not alter keys, create replacement
+tables, write through views, or enable workers on this evidence alone. Confirm
+base-table/engine or view provenance and web/CLI connection identity first.
+No hosting identifiers, data rows, credentials or raw schema export are committed.

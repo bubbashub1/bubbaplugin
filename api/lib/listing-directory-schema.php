@@ -13,15 +13,16 @@ function bh_listing_directory_schema(PDO $db): array
         'bh_listing_checker_settings', 'bh_listing_discovery_terms',
         'bh_listing_check_runs', 'bh_listing_check_queue', 'bh_listing_check_findings',
     ];
-    $tables = $db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
+    $metadata = $db->query('SELECT TABLE_NAME,TABLE_TYPE,ENGINE FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=DATABASE()')->fetchAll(PDO::FETCH_ASSOC);
+    $tables = array_column($metadata, null, 'TABLE_NAME');
     $report = [];
     foreach ($wanted as $table) {
-        $report[$table] = ['exists' => in_array($table, $tables, true), 'columns' => []];
+        $report[$table] = ['exists' => isset($tables[$table]), 'table_type' => $tables[$table]['TABLE_TYPE'] ?? null, 'engine' => $tables[$table]['ENGINE'] ?? null, 'columns' => []];
         if (!$report[$table]['exists']) continue;
         foreach ($db->query('SHOW COLUMNS FROM `'.$table.'`')->fetchAll(PDO::FETCH_ASSOC) as $column) {
             $report[$table]['columns'][] = [
                 'name' => (string)$column['Field'], 'type' => (string)$column['Type'],
-                'nullable' => $column['Null'] === 'YES', 'key' => (string)$column['Key']
+                'nullable' => $column['Null'] === 'YES', 'key' => (string)$column['Key'], 'extra' => (string)$column['Extra']
             ];
         }
     }
@@ -96,6 +97,67 @@ function bh_listing_schedule_projection(array $scheduleCols, array $sessionCols,
     return $select;
 }
 
+/** Public venue index: a direct venue created for a private draft must not
+ * appear publicly before its activity is published. Keep public shared links. */
+function bh_listing_public_venue_predicate(array $report): string
+{
+    $vc=bh_listing_schema_columns($report,'bh_venues');
+    $ac=bh_listing_schema_columns($report,'bh_activities');
+    $parts=[];
+    if(in_array('status',$vc,true)) $parts[]="v.status='published'";
+    if(in_array('activity_id',$vc,true)&&bh_listing_schema_has($ac,['id','status'])) {
+        $published=["EXISTS (SELECT 1 FROM bh_activities a WHERE a.id=v.activity_id AND a.status='published')"];
+        foreach(['bh_activity_venues','bh_activity_schedules'] as $table) {
+            if(bh_listing_schema_has(bh_listing_schema_columns($report,$table),['activity_id','venue_id'])) {
+                $published[]="EXISTS (SELECT 1 FROM ".$table." l JOIN bh_activities a ON a.id=l.activity_id WHERE l.venue_id=v.id AND a.status='published')";
+            }
+        }
+        $parts[]='(v.activity_id IS NULL OR '.implode(' OR ',$published).')';
+    }
+    return $parts?' AND '.implode(' AND ',$parts):'';
+}
+
+/** Legacy installed enum cannot accept a research run/finding. */
+function bh_listing_research_type_issues(array $report): array
+{
+    $issues=[];
+    foreach (['bh_listing_check_runs','bh_listing_check_findings'] as $table) {
+        $types=array_column($report[$table]['columns']??[], 'type', 'name');
+        $type=strtolower((string)($types['check_type']??''));
+        if (!str_contains($type,"'research'") && !preg_match('/^(?:varchar|char)\(([1-9][0-9]*)\)$/', $type, $m)) {
+            $issues[]=$table.'.check_type does not support research';
+        } elseif (isset($m[1]) && (int)$m[1]<8) {
+            $issues[]=$table.'.check_type is too short for research';
+        }
+        unset($m);
+    }
+    return $issues;
+}
+
+/** Read compatibility does not imply safe directory writes. Views and missing
+ * identities need explicit hosting verification; never guess or generate IDs. */
+function bh_listing_directory_write_issues(array $report): array
+{
+    $issues=[];
+    $identities=['bh_activities','bh_organisers','bh_venues','bh_activity_schedules','bh_sessions'];
+    foreach (array_merge($identities,['bh_activity_venues','bh_listing_check_findings','bh_listing_checker_settings']) as $table) {
+        $info=$report[$table]??[];
+        if (empty($info['exists'])) continue;
+        if (($info['table_type']??'')!=='BASE TABLE'||strcasecmp((string)($info['engine']??''),'InnoDB')!==0) {
+            $issues[]=$table.' is not a verified InnoDB base table';
+            continue;
+        }
+        if (in_array($table,$identities,true)) {
+            $columns=array_column($info['columns']??[],null,'name');
+            $id=$columns['id']??[];
+            if (($id['key']??'')!=='PRI'||!str_contains(strtolower((string)($id['extra']??'')),'auto_increment')) {
+                $issues[]=$table.'.id is not a verified auto-increment primary key';
+            }
+        }
+    }
+    return $issues;
+}
+
 /** Metadata compatibility only. Does not establish privileges or deployment readiness. */
 function bh_listing_directory_readiness(array $report): array
 {
@@ -118,14 +180,11 @@ function bh_listing_directory_readiness(array $report): array
     }
     if (!$relations['direct_venues'] && !$relations['linked_venues']) $missing[]='No supported activity-to-venue relationship';
     if (!$relations['activity_schedules'] && !$relations['legacy_sessions']) $missing[]='No supported activity-specific timetable relationship';
-    foreach (['bh_listing_check_runs','bh_listing_check_findings'] as $table) {
-        foreach ($report[$table]['columns']??[] as $column) {
-            if ($column['name']==='check_type' && str_starts_with(strtolower($column['type']),'enum(') && !str_contains(strtolower($column['type']),"'research'")) {
-                $missing[]=$table.'.check_type does not support research';
-            }
-        }
-    }
-    return ['schema_compatible'=>!$missing,'issues'=>$missing,'relationships'=>$relations];
+    $missing=array_merge($missing,bh_listing_research_type_issues($report));
+    $writeIssues=bh_listing_directory_write_issues($report);
+    return ['schema_compatible'=>!$missing,'issues'=>$missing,'relationships'=>$relations,
+        'directory_write_compatible'=>!$missing&&!$writeIssues,'directory_write_issues'=>$writeIssues,
+        'private_new_organiser_supported'=>bh_listing_schema_has(bh_listing_schema_columns($report,'bh_organisers'),['slug','status'])];
 }
 
 /** Compare the web and CLI target without revealing host, username or password. */

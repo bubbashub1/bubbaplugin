@@ -81,7 +81,7 @@ function bh_listing_create_discovery_draft(PDO $db,int $findingId,array $draft):
     $hasVenue=false;
     foreach (['venue_name','venue_address','venue_town','venue_region','venue_postcode'] as $field) if ($draft[$field]!=='') $hasVenue=true;
     if ($hasVenue && ($draft['venue_name']===''||$draft['venue_town']===''||($draft['venue_address']===''&&$draft['venue_postcode']===''))) throw new InvalidArgumentException('For a venue, enter its name, town and an address or postcode.');
-    if ($hasVenue && !bh_listing_schema_has($venues,['id','activity_id','venue_name','town'])) throw new DomainException('This directory does not support a directly owned venue. Save the draft edits and review the venue through Activity Manager.');
+    if ($hasVenue && (!bh_listing_schema_has($venues,['id','activity_id','town'])||(!in_array('venue_name',$venues,true)&&!in_array('name',$venues,true)))) throw new DomainException('This directory does not support a directly owned venue. Save the draft edits and review the venue through Activity Manager.');
     $tables=['bh_listing_check_findings','bh_activities','bh_organisers'];
     if ($hasVenue) $tables[]='bh_venues';
     bh_listing_require_transactional($db,$tables);
@@ -94,7 +94,7 @@ function bh_listing_create_discovery_draft(PDO $db,int $findingId,array $draft):
         if (!$q->fetchColumn()) throw new DomainException('Selected organiser no longer exists.');
     } else {
         if ($draft['organiser_name']==='') throw new InvalidArgumentException('Choose an existing organiser or explicitly enter a new organiser name.');
-        if (!bh_listing_schema_has($organisers,['slug','status'])) throw new DomainException('The organiser schema does not support an unpublished new organiser.');
+        if (!bh_listing_schema_has($organisers,['slug','status'])) throw new DomainException('This organiser schema has no private draft support. Save the discovery edits in review or select an existing organiser; no directory rows were created.');
         $q=$db->prepare('SELECT id FROM bh_organisers WHERE LOWER(TRIM(organisation_name))=LOWER(TRIM(?)) LIMIT 1 FOR UPDATE');
         $q->execute([$draft['organiser_name']]);
         if ($q->fetchColumn()) throw new DomainException('An organiser with that name already exists. Choose the existing organiser instead.');
@@ -117,7 +117,9 @@ function bh_listing_create_discovery_draft(PDO $db,int $findingId,array $draft):
     $activityId=bh_listing_insert_private_draft($db,'bh_activities',$values);
     $venueId=null;
     if ($hasVenue) {
-        $data=['activity_id'=>$activityId,'venue_name'=>$draft['venue_name'],'town'=>$draft['venue_town']];
+        $data=['activity_id'=>$activityId,'town'=>$draft['venue_town']];
+        // eWebAll has both the legacy venue_name and required modern name.
+        foreach (['venue_name','name'] as $nameColumn) if(in_array($nameColumn,$venues,true)) $data[$nameColumn]=$draft['venue_name'];
         foreach (['address'=>'venue_address','region'=>'venue_region','postcode'=>'venue_postcode'] as $column=>$field) {
             if ($draft[$field]==='') continue;
             if (!in_array($column,$venues,true)) throw new DomainException('Venue column '.$column.' is not available. No directory changes saved.');

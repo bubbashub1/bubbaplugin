@@ -8,6 +8,7 @@ header('Referrer-Policy: same-origin');
 header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
 require_once __DIR__.'/admin-session-guard.php';
 require_once __DIR__.'/db.php';
+require_once __DIR__.'/lib/listing-directory-schema.php';
 
 function bh_lc_reply(int $status,array $payload): never {
   http_response_code($status);
@@ -32,7 +33,7 @@ try {
     unset($term);
     $runs=$db->query("SELECT id,check_type,status,started_at,finished_at,processed_count,error_count,summary_json FROM bh_listing_check_runs ORDER BY id DESC LIMIT 20")->fetchAll(PDO::FETCH_ASSOC);
     foreach($runs as &$run){$run['summary']=json_decode((string)$run['summary_json'],true)?:[];unset($run['summary_json']);}unset($run);
-    bh_lc_reply(200,['ok'=>true,'csrf'=>$_SESSION['bh_listing_checker_csrf'],'settings'=>$settings,'terms'=>$terms,'runs'=>$runs]);
+    bh_lc_reply(200,['ok'=>true,'csrf'=>$_SESSION['bh_listing_checker_csrf'],'settings'=>$settings,'terms'=>$terms,'runs'=>$runs,'research_schema_ready'=>!bh_listing_research_type_issues(bh_listing_directory_schema($db))]);
   }
   if($method!=='POST') bh_lc_reply(405,['ok'=>false,'error'=>'Method not allowed']);
   $origin=(string)($_SERVER['HTTP_ORIGIN']??'');$host=(string)($_SERVER['HTTP_HOST']??'');
@@ -53,6 +54,7 @@ try {
       'research_pause'=>['research_paused','1'],'research_resume'=>['research_paused','0'],'research_run_now'=>['research_run_now','1'],
       'monitor_pause'=>['monitor_paused','1'],'monitor_resume'=>['monitor_paused','0'],'monitor_run_now'=>['monitor_run_now','1']
     ];
+    if(in_array($control,['research_resume','research_run_now'],true)&&bh_listing_research_type_issues(bh_listing_directory_schema($db))) bh_lc_reply(409,['ok'=>false,'error'=>'Missing-information research requires the existing research-type database migration. No worker control changed.']);
     [$key,$value]=$map[$control];
     $stmt=$db->prepare('INSERT INTO bh_listing_checker_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)');
     $stmt->execute([$key,$value]);
@@ -86,6 +88,7 @@ try {
       $validated[$key]=(string)$v;
     }
     $stmt=$db->prepare('INSERT INTO bh_listing_checker_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)');
+    if(($validated['research_enabled']??'0')==='1'&&bh_listing_research_type_issues(bh_listing_directory_schema($db))) bh_lc_reply(409,['ok'=>false,'error'=>'Missing-information research requires the existing research-type database migration. No settings changed.']);
     foreach($validated as $key=>$value) $stmt->execute([$key,$value]);
     bh_lc_reply(200,['ok'=>true,'message'=>'Listing Checker settings saved.']);
   }

@@ -67,6 +67,7 @@ jobs:
             api/listing-checker-health-cron.php \
             api/listing-checker-discovery-cron.php \
             api/listing-checker-research-cron.php \
+            api/venues.php \
             api/listing-checker-preflight.php \
             api/lib/safe-fetch.php \
             api/lib/research-evidence.php \

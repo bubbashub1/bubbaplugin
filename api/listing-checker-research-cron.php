@@ -8,6 +8,7 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__.'/db.php';
 require_once __DIR__.'/lib/listing-checker-cycle.php';
+require_once __DIR__.'/lib/listing-directory-schema.php';
 require_once __DIR__.'/lib/safe-fetch.php';
 require_once __DIR__.'/lib/research-evidence.php';
 require_once __DIR__.'/lib/research-ai.php';
@@ -24,6 +25,8 @@ $days=json_decode($get('active_days','[1,2,3,4,5,6,7]'),true)?:[1,2,3,4,5,6,7];
 if(!in_array((int)$now->format('N'),array_map('intval',$days),true)){echo "Not an active day\n";exit;}
 $clock=$now->format('H:i');$start=$get('window_start','00:00');$end=$get('window_end','23:59');
 if(($start<=$end&&($clock<$start||$clock>$end))||($start>$end&&$clock>$end&&$clock<$start)){echo "Outside run window\n";exit;}
+$schema=bh_listing_directory_schema($db);
+ if(bh_listing_research_type_issues($schema)){fwrite(STDERR,"Research storage migration is required; daily request and cursor unchanged.\n");exit(2);}
 $lock=$db->query("SELECT GET_LOCK('bh_listing_missing_research',0)")->fetchColumn();if((int)$lock!==1){echo "Research worker already running\n";exit;}
 $runId=0;
 try{
@@ -34,7 +37,7 @@ try{
  $orgCols=[];$hasOrg=in_array('organiser_id',$cols,true);
  if($hasOrg){$q=$db->query("SHOW TABLES LIKE 'bh_organisers'");if($q->fetchColumn())$orgCols=$db->query('SHOW COLUMNS FROM bh_organisers')->fetchAll(PDO::FETCH_COLUMN);}
  require_once __DIR__.'/lib/listing-research-targets.php';
- $select=array_merge(['a.id'],bh_listing_research_venue_projection(bh_listing_directory_schema($db)));$fields=['title','description','short_description','category','age_range','website','booking_url','contact_email','contact_phone','facebook_url','instagram_url','town','region','postcode','price_from','is_free'];
+ $select=array_merge(['a.id'],bh_listing_research_venue_projection($schema));$fields=['title','description','short_description','category','age_range','website','booking_url','contact_email','contact_phone','facebook_url','instagram_url','town','region','postcode','price_from','is_free'];
  foreach($fields as $f)if(in_array($f,$cols,true))$select[]='a.`'.$f.'`';
  if($hasOrg&&in_array('id',$orgCols,true))foreach(['organisation_name','website','email','phone'] as $f)if(in_array($f,$orgCols,true))$select[]='o.`'.$f.'` AS organiser_'.$f;
  $join=$hasOrg&&in_array('id',$orgCols,true)?' LEFT JOIN bh_organisers o ON o.id=a.organiser_id':'';

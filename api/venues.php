@@ -7,6 +7,8 @@ header('Cache-Control: no-store');
 try {
     require __DIR__ . '/db.php';
     $db = bh_mysql();
+    require_once __DIR__.'/lib/listing-directory-schema.php';
+    $visibility = bh_listing_public_venue_predicate(bh_listing_directory_schema($db));
 
     // Older Bubba Hub databases link activities to venues in different ways.
     // Detect the installed schema instead of assuming bh_venues.activity_id exists.
@@ -71,7 +73,7 @@ try {
             v.updated_at,
             {$activityCount} AS activity_count
         FROM bh_venues v
-        WHERE TRIM(COALESCE(v.venue_name, '')) <> ''
+        WHERE TRIM(COALESCE(v.venue_name, '')) <> ''{$visibility}
         ORDER BY v.venue_name ASC, v.id ASC
     ";
 
