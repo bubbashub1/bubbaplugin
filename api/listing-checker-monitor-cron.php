@@ -36,7 +36,8 @@ try{
  $requests=0;$budget=max(1,min(30,(int)($settings['request_limit']??30)));
  $deadline=microtime(true)+max(30,min(600,(int)($settings['max_runtime_seconds']??240)));
  [$title,$id]=bh_listing_cursor($settings,'monitor');
- $query=$db->prepare('SELECT '.implode(',',$select).' FROM bh_activities a'.($join?' LEFT JOIN bh_organisers o ON o.id=a.organiser_id':'').' ORDER BY CASE WHEN a.title>? OR (a.title=? AND a.id>?) THEN 0 ELSE 1 END,a.title,a.id LIMIT '.$limit);
+ $titleExpr="COALESCE(a.title,'')";
+ $query=$db->prepare('SELECT '.implode(',',$select).' FROM bh_activities a'.($join?' LEFT JOIN bh_organisers o ON o.id=a.organiser_id':'').' WHERE '.bh_listing_external_research_predicate($cols).' ORDER BY CASE WHEN '.$titleExpr.'>? OR ('.$titleExpr.'=? AND a.id>?) THEN 0 ELSE 1 END,'.$titleExpr.',a.id LIMIT '.$limit);
  $query->execute([$title,$title,$id]);$rows=$query->fetchAll(PDO::FETCH_ASSOC);
  $find=$db->prepare("SELECT id,candidate_json,review_status FROM bh_listing_check_findings WHERE check_type='health' AND finding_type='activity_running_status' AND activity_id=? ORDER BY id DESC LIMIT 1");
  $insert=$db->prepare("INSERT INTO bh_listing_check_findings(check_type,activity_id,candidate_json,finding_type,source_url,review_status,checked_at) VALUES('health',?,?,'activity_running_status',?,'new',NOW())");
@@ -72,7 +73,7 @@ try{
       libxml_use_internal_errors(true);$xml=simplexml_load_string($rss,'SimpleXMLElement',LIBXML_NONET|LIBXML_NOCDATA);libxml_clear_errors();$attempts=0;
       if($xml&&isset($xml->channel->item))foreach($xml->channel->item as $entry){
        if($attempts>=2||$requests >= $budget||microtime(true)+12>$deadline)break;
-       $url=trim((string)$entry->link);if(!bh_safe_fetch_url_is_allowed($url)||in_array($url,$urls,true))continue;
+       $url=bh_research_search_result_url((string)$entry->link);if($url===null||!bh_safe_fetch_url_is_allowed($url)||in_array($url,$urls,true))continue;
        $requests++;$attempts++;$result=bh_listing_activity_evidence(bh_safe_https_fetch($url,524288),$row,$now);
        if($result['assessment']!=='unverified'){$assessment=$result;$source=$url;break;}
       }

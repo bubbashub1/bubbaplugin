@@ -195,3 +195,19 @@ The single-location Directory selector uses six sectors; Listings, Events (the e
 ### Read-only duplicate and category review
 
 Listing Health shows candidate duplicates in the scanned rows, not confirmed duplicates. A same-title/full-postcode match has stronger location evidence; the same normalised title, town and venue or organiser has weaker evidence. Conflicting known postcodes suppress weaker matches. Even stronger matches may represent distinct sessions. Use the displayed other listing IDs to review the original records; never merge or delete based on the scan alone. Category consistency reports exact label variants differing in case, punctuation or ampersand/and, with original labels preserved. Review filters isolate missing prices, booking links and timetables; unsupported database fields remain unassessed. Scan limits are shown and results do not claim coverage beyond the loaded rows. No additional database schema or mutation is required.
+
+### Research request and completion safeguards
+
+Research reserves at least one remaining external request for fetching evidence
+from the search result. A one-request budget cannot support verified research;
+its run summary reports `insufficient_research_budget` and the alphabetical
+cursor is not advanced. Bing result wrappers are decoded locally before the
+existing HTTPS/DNS validation and fetch, including in Activity Monitor.
+A seven-day no-suggestions cooldown requires all planned queries and eligible
+source verification to complete for that same listing; failed, truncated or
+unusable evidence does not start the cooldown. The conservative four-page cap
+can therefore leave some fields eligible on the next alphabetical pass.
+When the existing activity schema has a status field, Research and Activity
+Monitor skip archived, closed, trash and deleted activities. Health's local
+inspection coverage and Discovery's separate rejected-candidate archive are
+unchanged. Older schemas without status retain their existing coverage.

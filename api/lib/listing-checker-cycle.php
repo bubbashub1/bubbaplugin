@@ -71,6 +71,16 @@ function bh_listing_checkpoint(PDO $db, string $worker, string $title, int $id):
     bh_listing_save_setting($db, $worker.'_cursor', json_encode(['title'=>$title,'id'=>$id], JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
 }
 
+/** Archived/closed listings cannot receive research approvals; do not spend external requests on them.
+ * Older schemas without an activity status column retain their existing coverage.
+ * The workers use the fixed activity alias a, never caller-supplied SQL.
+ */
+function bh_listing_external_research_predicate(array $activityColumns): string {
+    return in_array('status',$activityColumns,true)
+        ? "LOWER(TRIM(COALESCE(a.status,''))) NOT IN ('archived','closed','trash','deleted')"
+        : '1=1';
+}
+
 /** Only the proposed fields block further research, not the entire listing. */
 function bh_listing_research_blocked_fields(array $findings): array {
     $blocked = [];

@@ -3,6 +3,18 @@ declare(strict_types=1);
 require_once __DIR__ . '/../api/lib/research-evidence.php';
 
 $cases = [
+    ['direct HTTPS result', bh_research_search_result_url('https://example.com/classes'), 'https://example.com/classes'],
+    ['wrapped Bing result', bh_research_search_result_url('https://www.bing.com/ck/a?u=a1'.rtrim(strtr(base64_encode('https://example.com/classes'), '+/', '-_'), '=')), 'https://example.com/classes'],
+    ['malformed result', bh_research_search_result_url('https://www.bing.com/ck/a?u=unknown'), null],
+    ['HTTP result', bh_research_search_result_url('http://example.com/classes'), null],
+    ['single remaining request cannot fund verification', bh_research_can_search(9,10), false],
+    ['two remaining requests can fund search and verification', bh_research_can_search(8,10), true],
+    ['one-request budget cannot advance research cursor', bh_research_can_search(0,1), false],
+    ['incomplete query plan cannot suppress research', bh_research_attempt_complete(1,2,1,1,1), false],
+    ['failed or truncated page fetch cannot suppress research', bh_research_attempt_complete(2,2,3,2,1), false],
+    ['no matching page cannot borrow earlier listing evidence', bh_research_attempt_complete(2,2,2,2,0), false],
+    ['complete no-results search can retry in seven days', bh_research_attempt_complete(2,2,0,0,0), true],
+    ['complete verified page search can retry missing fields in seven days', bh_research_attempt_complete(2,2,2,2,1), true],
     ['tokens', bh_research_identity_tokens(['title'=>'Baby sensory class','organiser_organisation_name'=>'Little Acorns']), ['sensory','little','acorns']],
     ['page matches organiser', bh_research_page_matches_identity('Little Acorns | Baby Classes','Friendly sessions for local families',['little','acorns']), true],
     ['page rejects generic wording', bh_research_page_matches_identity('Baby classes for everyone','Fun activities for children',['little','acorns']), false],

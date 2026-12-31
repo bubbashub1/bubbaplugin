@@ -43,7 +43,7 @@ try{
  $runtime=max(30,min(240,(int)$get('max_runtime_seconds','180')));$deadline=microtime(true)+$runtime;
  $titleExpr=in_array('title',$cols,true)?"COALESCE(a.title,'')":"''";
  [$cursorTitle,$cursorId]=bh_listing_cursor($settings,'research');
- $scan=$db->prepare('SELECT '.implode(',',$select).','.$titleExpr.' AS cursor_title FROM bh_activities a'.$join.' ORDER BY CASE WHEN '.$titleExpr.'>? OR ('.$titleExpr.'=? AND a.id>?) THEN 0 ELSE 1 END,'.$titleExpr.',a.id LIMIT '.$limit);
+ $scan=$db->prepare('SELECT '.implode(',',$select).','.$titleExpr.' AS cursor_title FROM bh_activities a'.$join.' WHERE '.bh_listing_external_research_predicate($cols).' ORDER BY CASE WHEN '.$titleExpr.'>? OR ('.$titleExpr.'=? AND a.id>?) THEN 0 ELSE 1 END,'.$titleExpr.',a.id LIMIT '.$limit);
  $scan->execute([$cursorTitle,$cursorTitle,$cursorId]);$rows=$scan->fetchAll(PDO::FETCH_ASSOC);
  // Keep research runs distinct from genuine new-listing discovery in admin history.
  $run=$db->prepare("INSERT INTO bh_listing_check_runs(check_type,status,started_at) VALUES('research','running',NOW())");$run->execute();$runId=(int)$db->lastInsertId();
@@ -60,7 +60,7 @@ try{
  $aiStatus=!$aiEnabled?'disabled':(bh_research_ai_is_configured()?'ready':'missing_api_key');
  $considered=0;
  foreach($rows as $row){
-  if(microtime(true)+12>$deadline||$requests >= $requestLimit)break;
+  if(microtime(true)+12>$deadline||!bh_research_can_search($requests,$requestLimit))break;
   $aid=(int)$row['id'];$title=trim((string)($row['title']??''));
   bh_listing_checkpoint($db,'research',(string)$row['cursor_title'],$aid);$considered++;
   if($title==='')continue;
@@ -80,28 +80,29 @@ try{
    $item=['row'=>$row,'fields'=>$want];
    $queries=bh_research_build_queries($row);if(!$queries)continue;
    if(in_array('price_from',$want,true)||in_array('timetable',$want,true))$queries[0].=' price cost timetable sessions';
-   $query=implode(' | ',$queries);$searchEntries=[];$seenSearchUrls=[];$successfulSearch=false;
+   $query=implode(' | ',$queries);$searchEntries=[];$seenSearchUrls=[];$successfulSearch=false;$queriesCompletedForActivity=0;$pagesFetchedForActivity=0;$pagesMatchedForActivity=0;$hadUnusableResults=false;
    foreach($queries as $searchQuery){
-    if($requests >= $requestLimit||microtime(true)+12>$deadline)break;
+    if(!bh_research_can_search($requests,$requestLimit)||microtime(true)+12>$deadline)break;
     $rss='https://www.bing.com/search?format=rss&q='.rawurlencode($searchQuery);
     $xmlText=$fetch($rss,1048576);$requests++;$searchRequests++;if($xmlText==='')continue;
     libxml_use_internal_errors(true);$xml=simplexml_load_string($xmlText,'SimpleXMLElement',LIBXML_NONET|LIBXML_NOCDATA);libxml_clear_errors();
-    if(!$xml||!isset($xml->channel))continue;$successfulSearch=true;
+    if(!$xml||!isset($xml->channel))continue;$successfulSearch=true;$queriesCompletedForActivity++;
     if(!isset($xml->channel->item))continue;
     foreach($xml->channel->item as $entry){
-     $resultUrl=trim((string)$entry->link);
-     if($resultUrl===''||isset($seenSearchUrls[$resultUrl]))continue;
+     $resultUrl=bh_research_search_result_url((string)$entry->link);
+     if($resultUrl===null||!bh_safe_fetch_url_is_allowed($resultUrl)||$isBlockedHost(strtolower((string)parse_url($resultUrl,PHP_URL_HOST)))){$hadUnusableResults=true;continue;}
+     if(isset($seenSearchUrls[$resultUrl]))continue;
      $seenSearchUrls[$resultUrl]=true;
-     $searchEntries[]=['entry'=>$entry,'query'=>$searchQuery];
+     $searchEntries[]=['url'=>$resultUrl,'query'=>$searchQuery];
     }
    }
-   if(!$successfulSearch)continue;
+   if(!$successfulSearch){$errors++;continue;}
    $suggested=[];$sources=[];$aiSources=[];$resultCount=0;$aiSuggestionsForActivity=0;$identity=bh_research_identity_tokens($row);
-   foreach($searchEntries as $searchResult){if($resultCount>=4||$requests >= $requestLimit||microtime(true)+12>$deadline)break;$entry=$searchResult['entry'];$source=trim((string)$entry->link);if(!bh_safe_fetch_url_is_allowed($source)||$isBlockedHost(strtolower((string)parse_url($source,PHP_URL_HOST))))continue;$resultCount++;$html=$fetch($source);$requests++;if($html==='')continue;$pagesFetched++;
+   foreach($searchEntries as $searchResult){if($resultCount>=4||$requests >= $requestLimit||microtime(true)+12>$deadline)break;$source=$searchResult['url'];$resultCount++;$html=$fetch($source);$requests++;if($html==='')continue;$pagesFetched++;$pagesFetchedForActivity++;
     $page=bh_research_extract_page_evidence($html);$pageTitle=$page['title'];$meta=$page['description'];$text=$page['text'];
     $dom=new DOMDocument();@$dom->loadHTML($html,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING);$xp=new DOMXPath($dom);
     $host=strtolower((string)parse_url($source,PHP_URL_HOST));$hostBlocked=$isBlockedHost($host);
-    $pageMatches=bh_research_page_matches_identity($pageTitle,$meta,$identity)&&!$hostBlocked;if(!$pageMatches)continue;$pagesMatched++;$hostMatches=bh_research_host_matches_identity($host,$identity);
+    $pageMatches=bh_research_page_matches_identity($pageTitle,$meta,$identity)&&!$hostBlocked;if(!$pageMatches)continue;$pagesMatched++;$pagesMatchedForActivity++;$hostMatches=bh_research_host_matches_identity($host,$identity);
    $propose=static function(string $field,string $value,string $url,string $reason,string $quote='')use(&$suggested,$hostMatches):void{$value=trim($value);if($value===''||isset($suggested[$field]))return;$confidence=bh_research_evidence_confidence($field,$hostMatches);if($confidence===0)return;$suggested[$field]=['value'=>substr($value,0,1200),'source_url'=>$url,'evidence'=>$reason,'evidence_quote'=>substr(trim($quote),0,500),'confidence'=>$confidence,'source_type'=>$hostMatches?'likely_organiser_domain':'matching_third_party_page'];};
     if($hostMatches&&in_array('website',$item['fields'],true))$propose('website','https://'.$host.'/',$source,'Likely organiser domain matched distinctive organisation/activity wording; inspect the linked source before approval.',$pageTitle);
     if($pageMatches&&in_array('description',$item['fields'],true)&&$meta!=='')$propose('description',$meta,$source,'Page metadata description; check that it describes this activity.',$meta);
@@ -151,7 +152,7 @@ try{
    }
    $unfound=array_values(array_diff($want,array_keys($suggested)));
    // A truncated or failed attempt must not suppress fields for a week.
-   if($unfound&&$requests<$requestLimit&&microtime(true)+12<$deadline&&(!$searchEntries||$pagesMatched>0)){
+   if($unfound&&!$hadUnusableResults&&bh_research_attempt_complete($queriesCompletedForActivity,count($queries),count($searchEntries),$pagesFetchedForActivity,$pagesMatchedForActivity)){
     $noResult=['activity_title'=>$title,'missing_fields'=>$unfound,'suggested_fields'=>[],'sources'=>$sources,'search_queries'=>$queries,'evidence_note'=>'No usable suggestions found for these fields during this completed search.'];
     $insert->execute([$aid,json_encode($noResult,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE),'auto_research_no_suggestions',null,'resolved']);
    }
@@ -163,7 +164,7 @@ try{
    $suggestions++;$processed++;
   }catch(Throwable $e){$errors++;error_log('Missing-information research activity '.$aid.': '.$e->getMessage());}
  }
- $summary=json_encode(['listings_considered'=>$considered,'processed'=>$processed,'suggestions_saved'=>$suggestions,'external_requests'=>$requests,'search_requests'=>$searchRequests,'pages_fetched'=>$pagesFetched,'pages_matching_identity'=>$pagesMatched,'errors'=>$errors,'ai_enabled'=>$aiEnabled,'ai_status'=>$aiStatus,'ai_calls'=>$aiCalls,'ai_suggestions'=>$aiSuggestions,'ai_errors'=>$aiErrors,'remaining_limit'=>$requestLimit-$requests]);
+ $summary=json_encode(['listings_considered'=>$considered,'processed'=>$processed,'suggestions_saved'=>$suggestions,'external_requests'=>$requests,'search_requests'=>$searchRequests,'pages_fetched'=>$pagesFetched,'pages_matching_identity'=>$pagesMatched,'errors'=>$errors,'ai_enabled'=>$aiEnabled,'ai_status'=>$aiStatus,'ai_calls'=>$aiCalls,'ai_suggestions'=>$aiSuggestions,'ai_errors'=>$aiErrors,'remaining_limit'=>$requestLimit-$requests,'insufficient_research_budget'=>$requestLimit<2]);
  $finish=$db->prepare("UPDATE bh_listing_check_runs SET status='completed',finished_at=NOW(),processed_count=?,error_count=?,summary_json=? WHERE id=?");$finish->execute([$processed,$errors,$summary,$runId]);$stamp=$db->prepare("INSERT INTO bh_listing_checker_settings(setting_key,setting_value) VALUES('research_last_run_at',?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)");$stamp->execute([$now->format('Y-m-d H:i:s')]);echo $summary."\n";
 }catch(Throwable $e){if($runId){$u=$db->prepare("UPDATE bh_listing_check_runs SET status='failed',finished_at=NOW(),summary_json=? WHERE id=?");$u->execute([json_encode(['error'=>$e->getMessage()]),$runId]);}error_log('Missing-information research worker: '.$e->getMessage());fwrite(STDERR,"Research worker failed; see PHP error log\n");exit(1);}
 finally{$db->query("SELECT RELEASE_LOCK('bh_listing_missing_research')");}

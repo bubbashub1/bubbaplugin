@@ -1,7 +1,33 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/discovery.php';
+
 /** Research evidence helpers. These functions classify evidence; they never write listing data. */
+
+/** Resolve known Bing wrappers without fetching them; the caller must still use the safe HTTPS fetcher. */
+function bh_research_search_result_url(string $raw): ?string
+{
+    $url = bh_discovery_unwrap_search_url(trim($raw));
+    if ($url === null || strtolower((string)parse_url($url, PHP_URL_SCHEME)) !== 'https') return null;
+    $host = strtolower(rtrim((string)parse_url($url, PHP_URL_HOST), '.'));
+    if ($host === 'bing.com' || str_ends_with($host, '.bing.com')) return null;
+    return $url;
+}
+
+/** Reserve at least one request for source verification rather than spending the entire budget on search. */
+function bh_research_can_search(int $requests, int $limit): bool
+{
+    return $limit - $requests >= 2;
+}
+
+/** Only a completed search with per-listing evidence can suppress another attempt. */
+function bh_research_attempt_complete(int $queriesCompleted, int $queriesPlanned, int $eligiblePages, int $pagesFetched, int $pagesMatched): bool
+{
+    return $queriesPlanned > 0 && $queriesCompleted === $queriesPlanned
+        && $pagesFetched === $eligiblePages
+        && ($eligiblePages === 0 || $pagesMatched > 0);
+}
 
 function bh_research_identity_tokens(array $row): array
 {

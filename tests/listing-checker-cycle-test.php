@@ -61,5 +61,14 @@ if (getenv('LISTING_CHECKER_TEST_MYSQL') === '1') {
     check($saved['health_run_now']==='0' && $saved['health_last_scheduled_day']===$next->format('Y-m-d'),'Successful claim commits both settings');
     check(!bh_listing_claim_day($db,'health',$next),'Second scheduled claim must be rejected');
     $db->exec('DROP TEMPORARY TABLE bh_listing_checker_settings');
+    $db->exec("CREATE TEMPORARY TABLE bh_activities (id INT PRIMARY KEY, title VARCHAR(100), status VARCHAR(20))");
+    $db->exec("INSERT INTO bh_activities VALUES (1,'Alpha','published'),(2,'Beta','archived'),(3,'Charlie','Closed'),(4,'Delta','trash'),(5,'Echo','deleted'),(6,'Foxtrot',NULL),(7,'Golf','draft')");
+    $predicate=bh_listing_external_research_predicate(['id','title','status']);
+    check(array_map('intval',$db->query('SELECT a.id FROM bh_activities a WHERE '.$predicate.' ORDER BY a.title,a.id')->fetchAll(PDO::FETCH_COLUMN))===[1,6,7],'External research skips inactive listings while retaining legacy unknown and draft states');
+    $db->exec('DROP TEMPORARY TABLE bh_activities');
+    $db->exec("CREATE TEMPORARY TABLE bh_activities (id INT PRIMARY KEY, title VARCHAR(100))");
+    $db->exec("INSERT INTO bh_activities VALUES (1,'Alpha')");
+    check((int)$db->query('SELECT COUNT(*) FROM bh_activities a WHERE '.bh_listing_external_research_predicate(['id','title']))->fetchColumn()===1,'Older schemas without status remain compatible');
+    $db->exec('DROP TEMPORARY TABLE bh_activities');
 }
 echo "Listing checker cycle tests passed\n";
