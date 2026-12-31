@@ -1,0 +1,46 @@
+name: Shared header browser check
+on:
+  pull_request:
+    branches: [staging-site]
+    paths:
+      - 'components/header.html'
+      - 'assets/js/header.js'
+      - 'assets/js/app.js'
+      - 'assets/css/**'
+      - 'index.html'
+      - 'directory.html'
+      - 'activity.html'
+      - 'tests/shared-header-browser-check.cjs'
+      - '.github/workflows/shared-header-browser-check.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  public-header:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax checks
+        run: |
+          node --check assets/js/header.js
+          node --check assets/js/app.js
+          node --check tests/shared-header-browser-check.cjs
+      - name: Install browser test dependencies
+        run: |
+          npm install --no-save --no-package-lock playwright@1.51.1
+          npx playwright install --with-deps chromium
+      - name: Test public header with mocked API and offline font fallback
+        run: |
+          python3 -m http.server 8765 >/tmp/bh-header-http.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for attempt in {1..20}; do
+            if curl -fsS http://127.0.0.1:8765/components/header.html >/dev/null; then break; fi
+            sleep 1
+          done
+          node tests/shared-header-browser-check.cjs

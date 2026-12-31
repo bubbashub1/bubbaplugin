@@ -1,6 +1,6 @@
 /* Bubba Hub master header loader.
    Header markup: components/header.html
-   Header styling is consolidated into assets/css/styles.css
+   Header branding and responsive layout: assets/css/shared-header-wordmark.css
 */
 (function(){
   const script=document.currentScript;
@@ -9,9 +9,29 @@
   const appRoot=new URL("../../",scriptUrl);
   const appUrl=path=>new URL(path,appRoot).href;
 
+  // Load the same header styling on every route, after the page's own styles.
+  if(!document.querySelector('link[data-bh-header-style]')){
+    const style=document.createElement("link");
+    style.rel="stylesheet";
+    style.href=appUrl("assets/css/shared-header-wordmark.css?v=20261231");
+    style.dataset.bhHeaderStyle="true";
+    document.head.appendChild(style);
+  }
+
   const loadHeader=async()=>{
     try{
       const existing=document.querySelector(".site-header");
+      // Keep legacy public-page navigation usable if the shared fetch fails.
+      // Only replace the old Bubba Hub logo, not organiser or admin branding.
+      if(existing&&!document.body.classList.contains("bh-admin")){
+        const brand=existing.querySelector(".brand, .home-brand");
+        if(brand?.querySelector('img[src*="logoheader.png"]')){
+          const wordmark=document.createElement("span");
+          wordmark.className="bh-header-wordmark";
+          wordmark.textContent="Bubba Hub";
+          brand.replaceChildren(wordmark);
+        }
+      }
       const headerUrl=new URL("../../components/header.html",scriptUrl);
       const response=await fetch(headerUrl.href,{cache:"no-store"});
       if(!response.ok)throw new Error("Could not load shared header");
@@ -44,8 +64,6 @@
           link.href=appUrl(href);
         }
       });
-      const logo=header.querySelector(".bh-header-logo img");
-      if(logo) logo.src="/wp-content/uploads/logo/logoheader.png";
 
       // Personalise the loaded shared header from the current server session.
       const signIn=header.querySelector('.bh-sign-in-btn');
