@@ -41,6 +41,15 @@ try{
     confirm_one((int)$db->query('SELECT COUNT(*) FROM bh_listing_check_runs')->fetchColumn()===0,'Identity gate creates no run');
     confirm_one(bh_listing_cursor(bh_listing_worker_settings($db),'health')===['A group',41],'Identity gate preserves cursor');
     $db->exec('ALTER TABLE bh_activities ADD PRIMARY KEY(id)');
+    $db->exec("INSERT INTO bh_activities VALUES (0,'Invalid fixture ID',NULL,0)");
+    confirm_one(str_contains($run(),'record IDs are not verified'),'A unique zero activity ID still blocks worker processing');
+    confirm_one(bh_listing_manual_health_target(bh_listing_worker_settings($db))===42,'Invalid ID gate preserves manual request');
+    $db->exec('DELETE FROM bh_activities WHERE id=0');
+    $db->exec('CREATE TABLE bh_sessions(id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');
+    $db->exec('INSERT INTO bh_sessions VALUES (0)');
+    confirm_one(str_contains($run(),'record IDs are not verified'),'A zero legacy session ID blocks worker processing');
+    confirm_one((int)$db->query('SELECT COUNT(*) FROM bh_listing_check_runs')->fetchColumn()===0,'Invalid IDs create no run history');
+    $db->exec('DROP TABLE bh_sessions');
     $result=json_decode($run(),true,512,JSON_THROW_ON_ERROR);
     confirm_one($result['processed']===1&&$result['manual_target_id']===42,'Only requested individual processed');
     confirm_one($result['remaining_first_check']===2,'Coverage includes unqueued existing listings');

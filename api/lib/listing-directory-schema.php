@@ -163,20 +163,34 @@ function bh_listing_directory_write_issues(array $report): array
  * for inspection; auto-increment is separately required for creating records. */
 function bh_listing_worker_identity_issues(PDO $db): array
 {
-    $tables=['bh_activities','bh_organisers','bh_venues','bh_listing_check_runs','bh_listing_check_findings','bh_listing_check_queue','bh_listing_discovery_terms'];
+    $timetables=['bh_activity_schedules','bh_sessions'];
+    $tables=array_merge(['bh_activities','bh_organisers','bh_venues','bh_listing_check_runs','bh_listing_check_findings','bh_listing_check_queue','bh_listing_discovery_terms'],$timetables);
     $in=implode(',',array_fill(0,count($tables),'?'));
     $q=$db->prepare('SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('.$in.')');
     $q->execute($tables);
     $present=$q->fetchAll(PDO::FETCH_COLUMN);
-    $q=$db->prepare("SELECT TABLE_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (".$in.") AND COLUMN_NAME='id' AND IS_NULLABLE='NO'");
+    $q=$db->prepare("SELECT TABLE_NAME,IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (".$in.") AND COLUMN_NAME='id'");
     $q->execute($tables);
-    $nonNull=$q->fetchAll(PDO::FETCH_COLUMN);
+    $idColumns=$q->fetchAll(PDO::FETCH_KEY_PAIR);
     $q=$db->prepare("SELECT TABLE_NAME,INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (".$in.") AND NON_UNIQUE=0 GROUP BY TABLE_NAME,INDEX_NAME HAVING COUNT(*)=1 AND SUM(CASE WHEN COLUMN_NAME='id' AND SUB_PART IS NULL THEN 1 ELSE 0 END)=1");
     $q->execute($tables);
     $unique=$q->fetchAll(PDO::FETCH_COLUMN);
     $issues=[];
     if(!in_array('bh_activities',$present,true))$issues[]='bh_activities is missing';
-    foreach($present as $table)if(!in_array($table,$nonNull,true)||!in_array($table,$unique,true))$issues[]=$table.'.id is not a verified unique non-null record identity';
+    foreach($present as $table){
+        // Some older read-only timetable layouts have no individual ID at all.
+        // When an ID exists it must be safe; never treat a zero ID as a real record.
+        if(in_array($table,$timetables,true)&&!array_key_exists($table,$idColumns))continue;
+        if(($idColumns[$table]??'')!=='NO'||!in_array($table,$unique,true)){
+            $issues[]=$table.'.id is not a verified unique non-null record identity';
+            continue;
+        }
+        // Restrict to fixed allowlisted, indexed ID columns; return only a boolean,
+        // not an identity value or record contents. This is an index range probe.
+        if(in_array($table,$tables,true)&&$db->query('SELECT 1 FROM `'.$table.'` WHERE id<=0 LIMIT 1')->fetchColumn()!==false){
+            $issues[]=$table.'.id contains an invalid non-positive identity';
+        }
+    }
     return $issues;
 }
 
