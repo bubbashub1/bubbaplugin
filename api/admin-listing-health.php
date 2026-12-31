@@ -14,6 +14,7 @@ try {
  require_once __DIR__.'/db.php';
  require_once __DIR__.'/lib/listing-directory-schema.php';
  require_once __DIR__.'/lib/listing-checker-cycle.php';
+ require_once __DIR__.'/lib/listing-quality-review.php';
  $db=bh_mysql();
  $columns=static function(PDO $db,string $table): array {
   if(!preg_match('/^[a-z_]+$/',$table)) return [];
@@ -134,23 +135,13 @@ try {
   }
  }
  unset($row);
- // Add validation-only checks and likely duplicate flags without changing source records.
- $normalise=static function(string $value): string {
-  $value=strtolower(trim($value));
-  $value=preg_replace('/[^\pL\pN]+/u',' ',$value)??$value;
-  return trim(preg_replace('/\s+/u',' ',$value)??$value);
- };
- $duplicateGroups=[];
- foreach($rows as $index=>$row){
-  $titleKey=$normalise((string)($row['title']??''));
-  $placeKey=$normalise(bh_listing_first_nonblank($row,['town','venue_town','venue_venue_name']));
-  if($titleKey!==''&&$placeKey!=='') $duplicateGroups[$titleKey.'|'.$placeKey][]=$index;
- }
- foreach($rows as &$row){
+ // Review evidence and category label variants without changing any source records.
+ $quality=bh_quality_review($rows);
+ foreach($rows as $index=>&$row){
   $issues=[];
   foreach(['activity_website'=>'Website','organiser_website'=>'Organiser website','booking_url'=>'Booking link','facebook_url'=>'Facebook','instagram_url'=>'Instagram'] as $key=>$label){
    $value=trim((string)($row[$key]??''));
-   if($value!=='' && !filter_var($value,FILTER_VALIDATE_URL)) $issues[]=$label.' may be an invalid URL';
+   if($value!=='' && (!filter_var($value,FILTER_VALIDATE_URL)||!in_array(strtolower((string)parse_url($value,PHP_URL_SCHEME)),['http','https'],true))) $issues[]=$label.' may be an invalid URL';
   }
   $email=bh_listing_first_nonblank($row,['contact_email','organiser_email']);
   if($email!=='' && !filter_var($email,FILTER_VALIDATE_EMAIL)) $issues[]='Email may be invalid';
@@ -158,7 +149,7 @@ try {
   if($phone!=='' && !bh_listing_telephone_valid($phone)) $issues[]='Telephone format needs checking';
   $postcode=bh_listing_first_nonblank($row,['postcode','venue_postcode']);
   if($postcode!=='' && !preg_match('/^[A-Z]{1,2}[0-9][A-Z0-9]?\s*[0-9][A-Z]{2}$/i',$postcode)) $issues[]='Postcode format needs checking';
-  foreach(['end_date','next_session_date','start_date'] as $dateKey){
+  foreach(['end_date','next_session_date'] as $dateKey){
    $date=trim((string)($row[$dateKey]??''));
    if($date!=='' && strtotime($date)!==false && strtotime($date)<strtotime('today')) {$issues[]='Past date in '.$dateKey;break;}
   }
@@ -169,12 +160,11 @@ try {
   if($activeSchedules>0 && $openEndedSchedules===0 && $lastScheduleDate!=='' && strtotime($lastScheduleDate)!==false && strtotime($lastScheduleDate)<strtotime('today')){
    $issues[]='All active schedules have ended';
   }
-  $titleKey=$normalise((string)($row['title']??''));
-  $placeKey=$normalise(bh_listing_first_nonblank($row,['town','venue_town','venue_venue_name']));
-  $group=$titleKey.'|'.$placeKey;
-  $row['possible_duplicate']=($titleKey!=='' && $placeKey!=='' && count($duplicateGroups[$group]??[])>1);
+  $row['duplicate_review']=$quality['matches'][$index]??null;
+  $row['possible_duplicate']=$row['duplicate_review']!==null;
+  $row['category_variant']=isset($quality['category_variants'][$index]);
   $row['validation_issues']=$issues;
-  $row['issue_count']=count($issues)+($row['possible_duplicate']?1:0);
+  $row['issue_count']=count($issues)+($row['possible_duplicate']?1:0)+($row['category_variant']?1:0);
  }
  unset($row);
  // Keep the latest queue outcome separate from the last successful inspection timestamp.
@@ -194,11 +184,11 @@ try {
   $healthRow['health_manual_queued']=$manualTarget===(int)$healthRow['id'];
  }
  unset($healthRow);
- $totals=['listings'=>count($rows),'with_missing'=>0,'description_missing'=>0,'average_health'=>0,'validation_issues'=>0,'possible_duplicates'=>0];
+ $totals=['listings'=>count($rows),'with_missing'=>0,'description_missing'=>0,'average_health'=>0,'validation_issues'=>0,'possible_duplicates'=>0,'category_variants'=>count($quality['category_variants'])];
  $score=0;
  foreach($rows as $row){ if(count($row['missing']))$totals['with_missing']++; if(in_array('Description',$row['missing'],true))$totals['description_missing']++; $totals['validation_issues']+=count($row['validation_issues']??[]); if(!empty($row['possible_duplicate']))$totals['possible_duplicates']++; $score+=(int)$row['health_score']; }
  $totals['average_health']=$totals['listings']?(int)round($score/$totals['listings']):0;
- bh_health_reply(200,['ok'=>true,'read_only'=>true,'csrf'=>$_SESSION['bh_listing_review_csrf'],'totals'=>$totals,'directory_total'=>$directoryTotal,'truncated'=>$truncated,'missing_counts'=>$missingCounts,'data'=>$rows,'message'=>'Read-only checks include completeness, format validation, past-date flags and likely same-title/same-location duplicates. Findings are suggestions only; no listings are changed.']);
+ bh_health_reply(200,['ok'=>true,'read_only'=>true,'csrf'=>$_SESSION['bh_listing_review_csrf'],'totals'=>$totals,'directory_total'=>$directoryTotal,'truncated'=>$truncated,'missing_counts'=>$missingCounts,'category_groups'=>$quality['category_groups'],'category_group_count'=>$quality['category_group_count'],'data'=>$rows,'message'=>'Read-only checks include completeness, format validation, past-date flags and possible duplicates with location evidence and category label variants. Findings are suggestions only; no listings are changed.']);
 } catch(Throwable $e) {
  error_log('Listing health checker: '.$e->getMessage());
  bh_health_reply(500,['ok'=>false,'error'=>'Listing health check could not be completed.']);

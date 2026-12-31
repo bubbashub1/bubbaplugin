@@ -61,6 +61,8 @@ jobs:
             tests/listing-directory-write-test.php \
             tests/listing-directory-schema-test.php \
             api/admin-listing-health.php \
+            api/lib/listing-quality-review.php \
+            tests/listing-quality-review-test.php \
             api/admin-listing-review.php \
             api/listing-checker-health-cron.php \
             api/listing-checker-discovery-cron.php \
@@ -94,6 +96,10 @@ jobs:
           do
             php -l "$file"
           done
+      - name: Test read-only listing quality review
+        run: |
+          php tests/listing-quality-review-test.php
+          node tests/listing-health-ui-test.js
       - name: Test staging database fallback protection without a database connection
         run: php tests/staging-db-isolation-test.php
       - name: Test Discovery query planning and URL normalisation

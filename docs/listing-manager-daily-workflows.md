@@ -191,3 +191,7 @@ A revision of the exact displayed evidence and review status is required when sa
 
 
 The single-location Directory selector uses six sectors; Listings, Events (the existing upcoming activity-session view, not yet a separately populated events inventory) and Businesses have connected views. Childcare & Schools, Places & Days Out and School Clubs show honest unavailable states until their data and workflows are ready. Long sector slug aliases resolve to the existing internal short keys. Do not deploy the older #1078 shell over the more complete current Directory.
+
+### Read-only duplicate and category review
+
+Listing Health shows candidate duplicates in the scanned rows, not confirmed duplicates. A same-title/full-postcode match has stronger location evidence; the same normalised title, town and venue or organiser has weaker evidence. Conflicting known postcodes suppress weaker matches. Even stronger matches may represent distinct sessions. Use the displayed other listing IDs to review the original records; never merge or delete based on the scan alone. Category consistency reports exact label variants differing in case, punctuation or ampersand/and, with original labels preserved. Review filters isolate missing prices, booking links and timetables; unsupported database fields remain unassessed. Scan limits are shown and results do not claim coverage beyond the loaded rows. No additional database schema or mutation is required.
