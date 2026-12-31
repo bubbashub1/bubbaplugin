@@ -30,6 +30,9 @@ check(bh_listing_price_missing(['price_from'=>null,'is_free'=>1])===false,'Expli
 check(bh_listing_price_missing(['price_from'=>null,'priced_session_count'=>1])===false,'Current priced session satisfies price');
 check(bh_listing_price_missing(['price_from'=>null])===true,'Supported blank price is missing');
 check(bh_listing_price_missing([])===null,'Unsupported price should not count against completeness');
+check(bh_listing_price_missing(['price_from'=>null,'price'=>'12.50'])===false,'Existing legacy price is recognised');
+check(bh_listing_price_missing(['price_from'=>null,'price_type'=>'free','is_free'=>0])===false,'Existing explicit legacy free status is recognised');
+check(bh_listing_price_missing(['price'=>null])===true,'Legacy-only nullable price is assessable');
 check(bh_listing_timetable_missing(['current_schedule_count'=>1,'current_session_count'=>0])===false,'Activity-owned modern schedule satisfies timetable');
 check(bh_listing_timetable_missing(['current_session_count'=>1])===false,'Direct legacy session satisfies timetable');
 check(bh_listing_timetable_missing(['current_schedule_count'=>0])===true,'Missing supported timetable must be flagged');

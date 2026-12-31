@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/listing-checker-cycle.php';
 
 /** Only scalar activity columns with known meanings may be written by explicit admin approval.
  * Session, organiser and venue changes require their own reviewed workflow.
@@ -34,7 +35,7 @@ function bh_listing_approval_plan(array $activity, array $suggestions, array $se
     $updates=[];
     foreach ($selected as $field) {
         if (!is_string($field)||isset($updates[$field])||!array_key_exists($field,$activity)||!isset($suggestions[$field])||!is_array($suggestions[$field])) throw new InvalidArgumentException('Selected suggestion is not available on this listing.');
-        if ($field==='price_from' && (int)($activity['is_free']??0)===1) throw new DomainException('Listing is explicitly free; do not apply a price suggestion.');
+        if ($field==='price_from' && bh_listing_price_missing($activity)===false) throw new DomainException('A price or explicit free status already exists; do not apply a missing-price suggestion.');
         if (trim((string)($activity[$field]??''))!=='' || ($field==='description' && trim((string)($activity['short_description']??''))!=='')) throw new DomainException('A selected field already has a value. Refresh and check the listing before applying.');
         $updates[$field]=bh_listing_approval_value($field,$suggestions[$field]['value']??null);
     }

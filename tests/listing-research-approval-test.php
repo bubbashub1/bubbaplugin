@@ -8,6 +8,8 @@ $suggestions=['description'=>['value'=>'A group for toddlers'],'price_from'=>['v
 check(bh_listing_approval_plan($activity,$suggestions,['price_from'])===['price_from'=>'0.00'],'Only ticked field should be applied, free is valid');
 rejects(fn()=>bh_listing_approval_plan(['price_from'=>null,'is_free'=>1],$suggestions,['price_from']),'Explicitly free listing must never acquire a researched price');
 rejects(fn()=>bh_listing_approval_plan(['price_from'=>'2.00'],$suggestions,['price_from']),'Cannot overwrite existing price');
+rejects(fn()=>bh_listing_approval_plan(['price_from'=>null,'price'=>'5.00'],$suggestions,['price_from']),'Do not add a conflicting price when a legacy price already exists');
+rejects(fn()=>bh_listing_approval_plan(['price_from'=>null,'price_type'=>'free'],$suggestions,['price_from']),'Legacy free status prevents an incompatible price');
 rejects(fn()=>bh_listing_approval_plan(['description'=>null,'short_description'=>'Existing'],$suggestions,['description']),'Description fallback must be preserved');
 rejects(fn()=>bh_listing_approval_plan($activity,$suggestions,['price_from','price_from']),'Reject duplicate fields');
 rejects(fn()=>bh_listing_approval_plan(['status'=>null],['status'=>['value'=>'published']],['status']),'Never allow publishing or arbitrary field writes');

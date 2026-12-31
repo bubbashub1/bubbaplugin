@@ -26,7 +26,7 @@ function bh_public_activity_layout(PDO $db): array {
     // Union distinct preserves all proven direct, linked and activity-owned scheduled venues without duplicate cards.
     $venueJoin=$refs?'LEFT JOIN ('.implode(' UNION ',$refs).') vr ON vr.activity_id=a.id LEFT JOIN '.$normalized.' v ON v.id=vr.venue_id':'LEFT JOIN '.$normalized.' v ON 1=0';
     $dayParts=[];$dayParams=[];
-    if($modern){$dayParts[]='EXISTS (SELECT 1 FROM bh_activity_schedules sm INNER JOIN bh_venues vm ON vm.id=sm.venue_id WHERE sm.activity_id=a.id AND sm.day_of_week=:day_modern)';$dayParams[]=':day_modern';}
+    if($modern){$dayParts[]='EXISTS (SELECT 1 FROM bh_activity_schedules sm WHERE sm.activity_id=a.id AND (sm.venue_id IS NULL OR EXISTS (SELECT 1 FROM bh_venues vm WHERE vm.id=sm.venue_id)) AND sm.day_of_week=:day_modern)';$dayParams[]=':day_modern';}
     $legacyGuard=$modern?' AND NOT EXISTS (SELECT 1 FROM bh_activity_schedules sm WHERE sm.activity_id=vl.activity_id AND sm.venue_id=sl.venue_id)':'';
     if($legacy){$dayParts[]='EXISTS (SELECT 1 FROM bh_sessions sl INNER JOIN bh_venues vl ON vl.id=sl.venue_id WHERE vl.activity_id=a.id AND sl.day_of_week=:day_legacy'.$legacyGuard.')';$dayParams[]=':day_legacy';}
     return ['venue_join'=>$venueJoin,'modern'=>$modern,'legacy'=>$legacy,'modern_columns'=>$modernCols,'legacy_columns'=>$legacyCols,'legacy_guard'=>$legacyGuard,'day_where'=>$dayParts?'('.implode(' OR ',$dayParts).')':'1=0','day_params'=>$dayParams];
@@ -40,6 +40,6 @@ function bh_public_activity_session_sql(array $layout,bool $modern,string $place
     $select=[$alias.'.id',$modern?'s.activity_id':'vl.activity_id',$alias.'.venue_id',$alias.'.day_of_week',$alias.'.start_time'];
     foreach(['end_time','class_name','price','term_time_only','frequency','start_date','end_date'] as $field)$select[]=$pick($field,$field==='term_time_only'?'0':'NULL');
     $duration=in_array('end_time',$columns,true)?'TIMESTAMPDIFF(MINUTE,'.$alias.'.start_time,'.$alias.'.end_time)':'NULL';$select[]=$pick('duration_minutes',$duration);
-    if($modern)return 'SELECT '.implode(',',$select).' FROM bh_activity_schedules s INNER JOIN bh_venues v ON v.id=s.venue_id WHERE s.activity_id IN ('.$placeholders.') ORDER BY s.day_of_week,s.start_time,s.id';
+    if($modern)return 'SELECT '.implode(',',$select).' FROM bh_activity_schedules s WHERE (s.venue_id IS NULL OR EXISTS (SELECT 1 FROM bh_venues v WHERE v.id=s.venue_id)) AND s.activity_id IN ('.$placeholders.') ORDER BY s.day_of_week,s.start_time,s.id';
     return 'SELECT '.implode(',',$select).' FROM bh_sessions sl INNER JOIN bh_venues vl ON vl.id=sl.venue_id WHERE vl.activity_id IN ('.$placeholders.')'.$layout['legacy_guard'].' ORDER BY sl.id';
 }

@@ -58,7 +58,7 @@ try {
   }
  }
  // Use the same activity-owned schedules and direct-venue sessions as the worker.
- foreach(['price_from','is_free','address'] as $column) if(in_array($column,$activityCols,true)) $select[]='a.`'.$column.'`';
+ foreach(['price_from','price','price_type','is_free','address'] as $column) if(in_array($column,$activityCols,true)) $select[]='a.`'.$column.'`';
  $select=array_merge($select,bh_listing_schedule_projection($scheduleCols,$sessionCols,$venueCols));
  $order=in_array('title',$activityCols,true)?'a.title':'a.id';
  $sql='SELECT '.implode(',',$select).' FROM bh_activities a'.$join.' ORDER BY '.$order.',a.id LIMIT 5001';

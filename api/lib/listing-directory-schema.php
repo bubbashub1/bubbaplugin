@@ -55,8 +55,8 @@ function bh_listing_directory_relationships(array $report): array
         'linked_venues' => bh_listing_schema_has($venues, ['id']) && bh_listing_schema_has($links, ['activity_id','venue_id']),
         'activity_schedules' => bh_listing_schema_has($schedules, ['activity_id','venue_id','day_of_week','start_time']) && bh_listing_schema_has($venues, ['id']),
         'legacy_sessions' => bh_listing_schema_has($venues, ['id','activity_id']) && bh_listing_schema_has($sessions, ['venue_id','day_of_week','start_time']),
-        'activity_price' => in_array('price_from',$activities,true),
-        'explicit_free_flag' => in_array('is_free',$activities,true),
+        'activity_price' => in_array('price_from',$activities,true)||in_array('price',$activities,true),
+        'explicit_free_flag' => in_array('is_free',$activities,true)||in_array('price_type',$activities,true),
     ];
 }
 
@@ -72,7 +72,7 @@ function bh_listing_schedule_projection(array $scheduleCols, array $sessionCols,
     $hasModern = bh_listing_schema_has($scheduleCols, ['activity_id','venue_id','day_of_week','start_time']) && in_array('id',$venueCols,true);
     $hasLegacy = bh_listing_schema_has($sessionCols, ['venue_id','day_of_week','start_time']) && bh_listing_schema_has($venueCols,['id','activity_id']);
     if ($hasModern) {
-        $modern = 's.activity_id=a.id AND EXISTS (SELECT 1 FROM bh_venues v WHERE v.id=s.venue_id)';
+        $modern = 's.activity_id=a.id AND (s.venue_id IS NULL OR EXISTS (SELECT 1 FROM bh_venues v WHERE v.id=s.venue_id))';
         if (in_array('active',$scheduleCols,true)) $modern .= ' AND s.active=1';
         $select[] = '(SELECT COUNT(*) FROM bh_activity_schedules s WHERE '.$modern.') AS active_schedule_count';
         $current = $modern;

@@ -301,7 +301,7 @@ try {
             $activities[$activityId]['sessions'][] = [
                 'id' => (int)$session['id'],
                 'class_name' => $session['class_name'] ?: '',
-                'venue_id' => (int)$session['venue_id'],
+                'venue_id' => $session['venue_id']===null?null:(int)$session['venue_id'],
                 'day_of_week' => (int)$session['day_of_week'],
                 'start_time' => $session['start_time'],
                 'end_time' => $session['end_time'],

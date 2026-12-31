@@ -189,5 +189,34 @@ if(getenv('LISTING_CHECKER_TEST_MYSQL')==='1'){
     $db->beginTransaction();rejects(fn()=>bh_listing_create_discovery_draft($db,999,bh_listing_discovery_draft_input(['title'=>'Private new class','organiser_name'=>'Unknown organiser'])),'Legacy organiser without status cannot be created publicly');$db->rollBack();
     check((int)$db->query('SELECT COUNT(*) FROM bh_organisers')->fetchColumn()===$before,'Unreviewable organiser creation leaves existing rows unchanged');
 
+    // Sanitised fixture based on the real staging table shapes (not actual directory records).
+    $db->exec("ALTER TABLE bh_activities MODIFY organiser_id BIGINT UNSIGNED NULL, ADD price DECIMAL(10,2) NULL, ADD price_type ENUM('per_session','free') NOT NULL DEFAULT 'per_session'");
+    $db->exec("ALTER TABLE bh_venues MODIFY activity_id BIGINT UNSIGNED NULL");
+    $db->exec("ALTER TABLE bh_activity_schedules MODIFY venue_id BIGINT UNSIGNED NULL");
+    $db->exec("ALTER TABLE bh_sessions ADD price DECIMAL(10,2) NULL");
+    $stageDraft=bh_listing_discovery_draft_input(['title'=>'Fixture unassigned draft','organiser_name'=>'Proposed fixture organiser','organiser_website'=>'https://example.org/new-org','venue_name'=>'Fixture new venue','venue_town'=>'Exeter','venue_postcode'=>'EX1 1AA']);
+    $organiserCount=(int)$db->query('SELECT COUNT(*) FROM bh_organisers')->fetchColumn();
+    $db->beginTransaction();$candidate=bh_listing_create_discovery_draft($db,999,$stageDraft);$db->commit();
+    check($candidate['organiser_id']===null&&$candidate['retained_draft_fields']===['organiser_name','organiser_website']&&!$candidate['created_organiser'],'No public organiser created on a schema without private organiser state');
+    check((int)$db->query('SELECT COUNT(*) FROM bh_organisers')->fetchColumn()===$organiserCount,'No organiser row created');
+    $checkVenue=$db->query('SELECT name,status FROM bh_venues WHERE id='.(int)$candidate['venue_id'])->fetch(PDO::FETCH_ASSOC);
+    check($checkVenue['name']==='Fixture new venue','Required venue display name is populated');
+    $predicate=bh_listing_public_venue_predicate(bh_listing_directory_schema($db));
+    check((int)$db->query('SELECT COUNT(*) FROM bh_venues v WHERE v.id='.(int)$candidate['venue_id'].$predicate)->fetchColumn()===0,'Venue of unassigned private activity does not appear publicly');
+    $db->exec("INSERT INTO bh_activities(organiser_id,title,slug,price) VALUES(1,'Fixture existing price','fixture-existing-price',8.50)");
+    $legacyPriceId=(int)$db->lastInsertId();$priceSuggestion=['price_from'=>['value'=>'9.00']];
+    $priceView=bh_listing_research_targets($db,bh_listing_directory_schema($db),bh_listing_research_row($db,'bh_activities',$legacyPriceId),$priceSuggestion);
+    check(isset($priceView['blocked']['price_from']),'Existing actual price blocks new price suggestion');
+    $db->exec("INSERT INTO bh_venues(activity_id,venue_name,name,town) VALUES(NULL,'Only linked venue','Only linked venue','Plymouth')");
+    $linked=(int)$db->lastInsertId();$db->prepare('INSERT INTO bh_activity_venues(activity_id,venue_id,is_primary) VALUES(?,?,1)')->execute([$legacyPriceId,$linked]);
+    $db->prepare("INSERT INTO bh_activity_schedules(activity_id,venue_id,day_of_week,start_time) VALUES(?,NULL,5,'10:00')")->execute([$legacyPriceId]);
+    $stageSchema=bh_listing_directory_schema($db);
+    $sql='SELECT '.implode(',',bh_listing_research_venue_projection($stageSchema)).' FROM bh_activities a WHERE a.id='.$legacyPriceId;
+    check($db->query($sql)->fetch(PDO::FETCH_ASSOC)['venue_town']==='Plymouth','Actual hybrid venue layout falls back to the proven linked venue');
+    $loc=bh_listing_research_targets($db,$stageSchema,bh_listing_research_row($db,'bh_activities',$legacyPriceId),['postcode'=>['value'=>'PL1 1AA']]);
+    check(($loc['targets']['postcode']['record_id']??0)===$linked,'Exclusive linked ownership with nullable direct and schedule venue supported');
+    $db->exec('ALTER TABLE bh_activities MODIFY id BIGINT UNSIGNED NOT NULL,DROP PRIMARY KEY');
+    $db->beginTransaction();rejects(fn()=>bh_listing_require_transactional($db,['bh_activities']),'Unindexed activity ID must block writes');$db->rollBack();
+
 }
 echo "Directory draft, confirmed timetable, related record and discovery archive tests passed\n";

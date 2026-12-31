@@ -60,7 +60,7 @@ try{
  $due=$db->prepare("SELECT q.id,q.target_id,".$titleExpr." AS cursor_title FROM bh_listing_check_queue q LEFT JOIN bh_activities a ON a.id=q.target_id WHERE q.check_type='health' AND q.status IN('pending','failed') AND (q.next_check_at IS NULL OR q.next_check_at<=NOW()) ORDER BY CASE WHEN ".$titleExpr.">? OR (".$titleExpr."=? AND q.target_id>?) THEN 0 ELSE 1 END,".$titleExpr.",q.target_id LIMIT ".$limit);
  $due->execute([$cursorTitle,$cursorTitle,$cursorId]);$queue=$due->fetchAll(PDO::FETCH_ASSOC);
  }
- $fields=['title','description','short_description','category','age_range','booking_url','facebook_url','instagram_url','image_path','start_date','end_date','next_session_date','price_from','is_free','updated_at'];
+ $fields=['title','description','short_description','category','age_range','booking_url','facebook_url','instagram_url','image_path','start_date','end_date','next_session_date','price_from','price','price_type','is_free','updated_at'];
  $select=['a.id'];foreach($fields as $f)if(in_array($f,$cols,true))$select[]='a.`'.$f.'`';
  $fallbacks=[
   'website'=>['activity'=>'website','organiser'=>'website'],
@@ -136,7 +136,7 @@ try{
    $phone=trim((string)($row['contact_phone']??''));
    if($phone!==''&&!bh_listing_telephone_valid($phone))$record($aid,'invalid_telephone',['field'=>'contact_phone']);
    if(array_key_exists('postcode',$row)){$postcode=trim((string)($row['postcode']??''));if($postcode!==''&&!preg_match('/^[A-Z]{1,2}[0-9][A-Z0-9]?\\s*[0-9][A-Z]{2}$/i',$postcode))$record($aid,'invalid_postcode',['field'=>'postcode','value'=>$postcode]);}
-   foreach(['start_date','end_date','next_session_date'] as $key){if(!in_array($key,$cols,true))continue;$v=trim((string)($row[$key]??''));if($v!==''&&strtotime($v)!==false&&strtotime($v)<strtotime('today')){$record($aid,'past_session_date',['field'=>$key,'value'=>$v]);break;}}
+   foreach(['end_date','next_session_date'] as $key){if(!in_array($key,$cols,true))continue;$v=trim((string)($row[$key]??''));if($v!==''&&strtotime($v)!==false&&strtotime($v)<strtotime('today')){$record($aid,'past_session_date',['field'=>$key,'value'=>$v]);break;}}
    if(bh_listing_price_missing($row)===true)$record($aid,'missing_price',['field'=>'price_from','note'=>'No price recorded on the activity or current sessions. Free activities may use zero.']);
    if(bh_listing_timetable_missing($row)===true)$record($aid,'missing_timetable',['field'=>'timetable','note'=>'No current recurring session or active schedule recorded.']);
    $activeSchedules=(int)($row['active_schedule_count']??0);$openEndedSchedules=(int)($row['schedule_open_ended_count']??0);$lastScheduleDate=trim((string)($row['schedule_end_date']??''));

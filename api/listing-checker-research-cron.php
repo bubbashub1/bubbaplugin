@@ -37,7 +37,7 @@ try{
  $orgCols=[];$hasOrg=in_array('organiser_id',$cols,true);
  if($hasOrg){$q=$db->query("SHOW TABLES LIKE 'bh_organisers'");if($q->fetchColumn())$orgCols=$db->query('SHOW COLUMNS FROM bh_organisers')->fetchAll(PDO::FETCH_COLUMN);}
  require_once __DIR__.'/lib/listing-research-targets.php';
- $select=array_merge(['a.id'],bh_listing_research_venue_projection($schema));$fields=['title','description','short_description','category','age_range','website','booking_url','contact_email','contact_phone','facebook_url','instagram_url','town','region','postcode','price_from','is_free'];
+ $select=array_merge(['a.id'],bh_listing_research_venue_projection($schema));$fields=['title','description','short_description','category','age_range','website','booking_url','contact_email','contact_phone','facebook_url','instagram_url','town','region','postcode','price_from','price','price_type','is_free'];
  foreach($fields as $f)if(in_array($f,$cols,true))$select[]='a.`'.$f.'`';
  if($hasOrg&&in_array('id',$orgCols,true))foreach(['organisation_name','website','email','phone'] as $f)if(in_array($f,$orgCols,true))$select[]='o.`'.$f.'` AS organiser_'.$f;
  $join=$hasOrg&&in_array('id',$orgCols,true)?' LEFT JOIN bh_organisers o ON o.id=a.organiser_id':'';
@@ -75,7 +75,7 @@ try{
     if(!$present)$want[]=$field;
    }
    $health->execute([$aid]);$gaps=$health->fetchAll(PDO::FETCH_COLUMN);
-   if(in_array('missing_price',$gaps,true)&&array_key_exists('price_from',$row)&&(int)($row['is_free']??0)!==1&&!bh_listing_price_known($row['price_from']))$want[]='price_from';
+   if(in_array('missing_price',$gaps,true)&&array_key_exists('price_from',$row)&&bh_listing_price_missing($row)===true)$want[]='price_from';
    if(in_array('missing_timetable',$gaps,true))$want[]='timetable';
    $find->execute([$aid]);$want=array_values(array_diff($want,bh_listing_research_blocked_fields($find->fetchAll(PDO::FETCH_ASSOC))));
    if(!$want)continue;

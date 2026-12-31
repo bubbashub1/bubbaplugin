@@ -46,6 +46,10 @@ try{
     $modern=$get();public_check($modern[1]['venues'][0]['name']==='A Hall'&&$modern[1]['venues'][0]['address']==='High Street','Modern schedule-only layout joins normalized venue columns without direct activity_id');
     public_check(array_column($modern[1]['sessions'],'id')===[31]&&array_column($modern[2]['sessions'],'id')===[32],'Shared venue legacy rows never leak into modern activities');
     public_check(array_keys($get(['day'=>3]))===[1],'Modern day filter works without junction or direct venue');
+    $db->exec("INSERT INTO bh_activity_schedules VALUES(33,1,NULL,5,'14:00:00','15:00:00'),(34,1,999,6,'14:00:00','15:00:00')");
+    $unassigned=$get();$sessions=array_column($unassigned[1]['sessions'],null,'id');
+    public_check(isset($sessions[33])&&$sessions[33]['venue_id']===null&&!isset($sessions[34]),'Activity-owned unassigned schedule is visible; orphan is not');
+    public_check(array_keys($get(['day'=>5]))===[1]&&$get(['day'=>6])===[],'Unassigned venue schedule supports day filter without treating orphan as valid');
     $db->exec('DROP TABLE bh_activity_schedules');
     $none=$get();public_check(count($none)===2&&$none[1]['venues']===[]&&$none[1]['sessions']===[],'Unsupported/absent relationship remains empty instead of causing HTTP 500');
     public_check($get(['day'=>3])===[],'Without any supported sessions a day filter cannot match');

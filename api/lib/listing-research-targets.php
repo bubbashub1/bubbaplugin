@@ -17,15 +17,22 @@ function bh_listing_research_row(PDO $db,string $table,int $id,bool $lock=false)
     $q->execute([$id]);return $q->fetch(PDO::FETCH_ASSOC)?:null;
 }
 
-/** Mirrors the public activities API: direct venues first, junction only when direct ownership is absent. */
+/** Read one proven venue, preferring primary junction links, then direct and scheduled venues.
+ * The same selected venue supplies every field; nullable direct ownership is not an excuse to ignore junction links. */
 function bh_listing_research_venue_projection(array $schema): array {
-    $vc=bh_listing_schema_columns($schema,'bh_venues');$lc=bh_listing_schema_columns($schema,'bh_activity_venues');
+    $vc=bh_listing_schema_columns($schema,'bh_venues');$lc=bh_listing_schema_columns($schema,'bh_activity_venues');$sc=bh_listing_schema_columns($schema,'bh_activity_schedules');
     if(!in_array('id',$vc,true))return [];
-    if(in_array('activity_id',$vc,true)){$from='bh_venues v WHERE v.activity_id=a.id';$order='v.id';}
-    elseif(bh_listing_schema_has($lc,['activity_id','venue_id'])){$from='bh_activity_venues av INNER JOIN bh_venues v ON v.id=av.venue_id WHERE av.activity_id=a.id';$order=in_array('is_primary',$lc,true)?'av.is_primary DESC,v.id':'v.id';}
-    else return [];
+    $ids=[];
+    if(bh_listing_schema_has($lc,['activity_id','venue_id'])){
+        $order=in_array('is_primary',$lc,true)?'av.is_primary DESC,av.venue_id':'av.venue_id';
+        $ids[]='(SELECT av.venue_id FROM bh_activity_venues av INNER JOIN bh_venues v ON v.id=av.venue_id WHERE av.activity_id=a.id ORDER BY '.$order.' LIMIT 1)';
+    }
+    if(in_array('activity_id',$vc,true))$ids[]='(SELECT v.id FROM bh_venues v WHERE v.activity_id=a.id ORDER BY v.id LIMIT 1)';
+    if(bh_listing_schema_has($sc,['activity_id','venue_id']))$ids[]='(SELECT v.id FROM bh_activity_schedules s INNER JOIN bh_venues v ON v.id=s.venue_id WHERE s.activity_id=a.id ORDER BY v.id LIMIT 1)';
+    if(!$ids)return [];
+    $id='COALESCE('.implode(',',$ids).',NULL)';
     $select=[];
-    foreach(['town','region','postcode'] as $field)if(in_array($field,$vc,true))$select[]='(SELECT v.`'.$field.'` FROM '.$from.' ORDER BY '.$order.' LIMIT 1) AS venue_'.$field;
+    foreach(['town','region','postcode'] as $field)if(in_array($field,$vc,true))$select[]='(SELECT v.`'.$field.'` FROM bh_venues v WHERE v.id='.$id.' LIMIT 1) AS venue_'.$field;
     return $select;
 }
 
@@ -41,6 +48,10 @@ function bh_listing_research_targets(PDO $db,array $schema,array $activity,array
     $lc=bh_listing_schema_columns($schema,'bh_activity_venues');
     $sc=bh_listing_schema_columns($schema,'bh_activity_schedules');
     $orgTables=['bh_activities','bh_organisers'];$venueTables=['bh_activities','bh_venues'];
+    if(isset($suggestions['price_from'])&&bh_listing_price_missing($activity)!==false){
+        $projection=bh_listing_schedule_projection($sc,bh_listing_schema_columns($schema,'bh_sessions'),$vc);
+        if($projection){$q=$db->prepare('SELECT '.implode(',',$projection).' FROM bh_activities a WHERE a.id=?');$q->execute([$aid]);$current=$q->fetch(PDO::FETCH_ASSOC);if($current)$activity=array_merge($activity,$current);}
+    }
     if(array_intersect(array_keys($suggestions),array_keys($contacts))&&(int)($activity['organiser_id']??0)>0&&in_array('id',$orgCols,true)){
         $org=bh_listing_research_row($db,'bh_organisers',(int)$activity['organiser_id'],$lock);
         if($org){
@@ -51,24 +62,18 @@ function bh_listing_research_targets(PDO $db,array $schema,array $activity,array
     if(array_intersect(array_keys($suggestions),['town','postcode'])&&in_array('id',$vc,true)){
         $direct=in_array('activity_id',$vc,true);$linked=bh_listing_schema_has($lc,['activity_id','venue_id']);
         $scheduled=bh_listing_schema_has($sc,['activity_id','venue_id']);
-        // Even if the public API uses direct venues, check junction and modern schedule
-        // references before writing a location other listings may also use.
-        $ids=$direct?bh_listing_research_reference($db,'bh_venues','activity_id',$aid,$lock):($linked?bh_listing_research_reference($db,'bh_activity_venues','activity_id',$aid,$lock):[]);
-        $ids=array_values(array_unique(array_map('intval',$ids)));
-        if($direct&&$linked){
-            $otherIds=array_map('intval',bh_listing_research_reference($db,'bh_activity_venues','activity_id',$aid,$lock));
-            if(array_diff($otherIds,$ids))$venueAmbiguous=true;
-        }
-        if($scheduled){
-            $scheduleIds=array_map('intval',bh_listing_research_reference($db,'bh_activity_schedules','activity_id',$aid,$lock));
-            if(array_diff($scheduleIds,$ids))$venueAmbiguous=true;
-        }
+        // Union all proven references, ignoring NULL schedule venues. Multiple real venues remain manual.
+        $ids=[];
+        if($direct)$ids=array_merge($ids,bh_listing_research_reference($db,'bh_venues','activity_id',$aid,$lock));
+        if($linked)$ids=array_merge($ids,bh_listing_research_reference($db,'bh_activity_venues','activity_id',$aid,$lock));
+        if($scheduled)$ids=array_merge($ids,bh_listing_research_reference($db,'bh_activity_schedules','activity_id',$aid,$lock));
+        $ids=array_values(array_unique(array_filter(array_map('intval',$ids),static fn($id)=>$id>0)));
         $venueAmbiguous=$venueAmbiguous||count($ids)>1;
         if(count($ids)===1&&$ids[0]>0){
             $venue=bh_listing_research_row($db,'bh_venues',$ids[0],$lock);
             if(!$venue)$venueAmbiguous=true;
             else{
-                $venueExclusive=!$direct||(int)($venue['activity_id']??0)===$aid;
+                $venueExclusive=!$direct||$venue['activity_id']===null||(int)$venue['activity_id']===$aid;
                 if($linked){$venueTables[]='bh_activity_venues';foreach(bh_listing_research_reference($db,'bh_activity_venues','venue_id',$ids[0],$lock) as $ref)if((int)$ref!==$aid)$venueExclusive=false;}
                 if($scheduled){$venueTables[]='bh_activity_schedules';foreach(bh_listing_research_reference($db,'bh_activity_schedules','venue_id',$ids[0],$lock) as $ref)if((int)$ref!==$aid)$venueExclusive=false;}
             }
@@ -81,7 +86,7 @@ function bh_listing_research_targets(PDO $db,array $schema,array $activity,array
         if(!is_string($field)||!isset(bh_listing_approval_fields()[$field])||!is_array($suggestion)){$blocked[$field]=$reason;continue;}
         $table='bh_activities';$column=$field;$record=$activity;$tables=['bh_activities'];$label='Activity #'.$aid;
         if(!$blank($activity[$field]??null)||($field==='description'&&!$blank($activity['short_description']??null)))$reason='A current value already exists.';
-        elseif($field==='price_from'&&(int)($activity['is_free']??0)===1)$reason='This listing is explicitly free.';
+        elseif($field==='price_from'&&bh_listing_price_missing($activity)===false)$reason='A current price or explicit free status already exists.';
         elseif(isset($contacts[$field])){
             $relatedColumn=$contacts[$field];
             if($org&&!$blank($org[$relatedColumn]??null))$reason='The linked organiser already has a value.';

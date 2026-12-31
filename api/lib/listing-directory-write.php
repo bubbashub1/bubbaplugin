@@ -14,6 +14,11 @@ function bh_listing_require_transactional(PDO $db, array $tables): void
     $engines=$q->fetchAll(PDO::FETCH_KEY_PAIR);
     foreach ($tables as $table) {
         if (strcasecmp((string)($engines[$table]??''),'InnoDB')!==0) throw new DomainException('Cannot safely save: '.$table.' is unavailable or not transactional.');
+        if(in_array($table,['bh_activities','bh_organisers','bh_venues','bh_activity_schedules','bh_sessions','bh_listing_check_findings'],true)){
+            $idx=$db->prepare("SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND NON_UNIQUE=0 GROUP BY INDEX_NAME HAVING COUNT(*)=1 AND SUM(CASE WHEN COLUMN_NAME='id' AND SUB_PART IS NULL THEN 1 ELSE 0 END)=1");
+            $idx->execute([$table]);
+            if(!$idx->fetchColumn())throw new DomainException('Cannot safely save: '.$table.' has no verified unique record ID.');
+        }
     }
 }
 
@@ -52,6 +57,9 @@ function bh_listing_insert_directory_row(PDO $db,string $table,array $values): i
 {
     // Table names and keys are constructed by the callers below, never user input.
     if (!in_array($table,['bh_activities','bh_organisers','bh_venues','bh_sessions','bh_activity_schedules'],true)) throw new LogicException('Unsupported directory table.');
+    $meta=$db->prepare("SELECT EXTRA FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME='id'");
+    $meta->execute([$table]);
+    if(!str_contains(strtolower((string)$meta->fetchColumn()),'auto_increment'))throw new DomainException('Cannot safely create: '.$table.' has no verified auto-generated ID.');
     $columns=implode(',',array_map(static fn($key)=>"`".$key."`",array_keys($values)));
     $q=$db->prepare('INSERT INTO `'.$table.'` ('.$columns.') VALUES ('.implode(',',array_fill(0,count($values),'?')).')');
     $q->execute(array_values($values));
@@ -87,29 +95,37 @@ function bh_listing_create_discovery_draft(PDO $db,int $findingId,array $draft):
     bh_listing_require_transactional($db,$tables);
 
     $organiser=(int)$draft['organiser_id'];
-    $newOrganiser=false;
+    $newOrganiser=false;$retained=[];
     if ($organiser>0) {
         $q=$db->prepare('SELECT id FROM bh_organisers WHERE id=? FOR UPDATE');
         $q->execute([$organiser]);
         if (!$q->fetchColumn()) throw new DomainException('Selected organiser no longer exists.');
     } else {
         if ($draft['organiser_name']==='') throw new InvalidArgumentException('Choose an existing organiser or explicitly enter a new organiser name.');
-        if (!bh_listing_schema_has($organisers,['slug','status'])) throw new DomainException('This organiser schema has no private draft support. Save the discovery edits in review or select an existing organiser; no directory rows were created.');
         $q=$db->prepare('SELECT id FROM bh_organisers WHERE LOWER(TRIM(organisation_name))=LOWER(TRIM(?)) LIMIT 1 FOR UPDATE');
         $q->execute([$draft['organiser_name']]);
         if ($q->fetchColumn()) throw new DomainException('An organiser with that name already exists. Choose the existing organiser instead.');
+        // The existing staging organiser table has no slug/status. Preserve the proposed organiser
+        // in the review record rather than create a potentially public organiser.
+        if(!bh_listing_schema_has($organisers,['slug','status'])){
+            $nullable=false;
+            foreach($schema['bh_activities']['columns'] as $col)if($col['name']==='organiser_id')$nullable=$col['nullable'];
+            if(!$nullable)throw new DomainException('Choose an existing organiser; the current schema cannot create a private organiser or an unassigned draft.');
+            $organiser=null;$retained[]='organiser_name';
+            if($draft['organiser_website']!=='')$retained[]='organiser_website';
+        }else{
         $data=['organisation_name'=>$draft['organiser_name'],'slug'=>'discovery-organiser-'.$findingId.'-'.bin2hex(random_bytes(6))];
         if ($draft['organiser_website']!=='') {
             if (!in_array('website',$organisers,true)) throw new DomainException('The organiser website column is not available; the evidence has been retained in the draft.');
             $data['website']=$draft['organiser_website'];
         }
         $organiser=bh_listing_insert_private_draft($db,'bh_organisers',$data);$newOrganiser=true;
+        }
     }
-    $q=$db->prepare('SELECT id FROM bh_activities WHERE organiser_id=? AND LOWER(TRIM(title))=LOWER(TRIM(?)) LIMIT 1 FOR UPDATE');
+    $q=$db->prepare('SELECT id FROM bh_activities WHERE organiser_id <=> ? AND LOWER(TRIM(title))=LOWER(TRIM(?)) LIMIT 1 FOR UPDATE');
     $q->execute([$organiser,$draft['title']]);
     if ($q->fetchColumn()) throw new DomainException('An activity with this title already exists for the selected organiser.');
     $values=['organiser_id'=>$organiser,'title'=>$draft['title'],'slug'=>'discovery-'.$findingId.'-'.bin2hex(random_bytes(6))];
-    $retained=[];
     foreach (['description','category','age_range','website','booking_url','price_from'] as $field) {
         if ($draft[$field]==='') continue;
         if (in_array($field,$activities,true)) $values[$field]=$draft[$field]; else $retained[]=$field;

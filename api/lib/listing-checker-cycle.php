@@ -121,9 +121,9 @@ function bh_listing_telephone_valid(string $value): bool {
 
 /** NULL is not assessable with the installed schema. True means a missing field. */
 function bh_listing_price_missing(array $row): ?bool {
-    if ((int)($row['is_free'] ?? 0) === 1) return false;
-    if (!array_key_exists('price_from',$row) && !array_key_exists('priced_session_count',$row)) return null;
-    return !bh_listing_price_known($row['price_from'] ?? null) && (int)($row['priced_session_count'] ?? 0) === 0;
+    if ((int)($row['is_free'] ?? 0) === 1 || strtolower(trim((string)($row['price_type']??'')))==='free') return false;
+    if (!array_key_exists('price_from',$row) && !array_key_exists('price',$row) && !array_key_exists('priced_session_count',$row)) return null;
+    return !bh_listing_price_known($row['price_from'] ?? null) && !bh_listing_price_known($row['price'] ?? null) && (int)($row['priced_session_count'] ?? 0) === 0;
 }
 
 function bh_listing_timetable_missing(array $row): ?bool {
