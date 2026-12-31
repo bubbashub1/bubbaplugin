@@ -104,7 +104,15 @@ function bh_mysql(): PDO {
         $environmentConfig = dirname($documentRoot) . '/database-config-staging_html.php';
     }
     if ($isStaging && (!$environmentConfig || !is_file($environmentConfig))) {
-        throw new RuntimeException('Staging requires a private environment-specific database configuration.');
+        $stagingRoot = realpath(dirname(__DIR__));
+        $wpPath = realpath(dirname(__DIR__) . '/wp-config.php');
+        if ($stagingRoot === false || basename($stagingRoot) !== 'staging_html' || $wpPath !== $stagingRoot . '/wp-config.php') {
+            throw new RuntimeException('Staging requires a private environment-specific database configuration.');
+        }
+        $stagingWp = bh_read_wp_config_constants($wpPath);
+        if (($stagingWp['DB_NAME'] ?? '') !== 'SCSTAGING-353034334ce5' || ($stagingWp['DB_HOST'] ?? '') !== 'wpdb-31.hosting.stackcp.net') {
+            throw new RuntimeException('Staging WordPress database identity does not match the approved staging database.');
+        }
     }
 
     // Prefer an environment-specific private DB file, then inspect the
@@ -198,6 +206,13 @@ function bh_mysql(): PDO {
         }
     }
 
+    if ($isStaging && !is_array($config) && isset($stagingWp)) {
+        $host = $stagingWp['DB_HOST'];
+        $name = $stagingWp['DB_NAME'];
+        $user = $stagingWp['DB_USER'] ?? '';
+        $pass = $stagingWp['DB_PASSWORD'] ?? '';
+        if ($user !== '' && $pass !== '') $config = ['mysql_charset' => $stagingWp['DB_CHARSET'] ?? 'utf8mb4'];
+    }
     if (!is_array($config)) {
         throw new RuntimeException(
             'No complete server database configuration was found. Missing: ' .
