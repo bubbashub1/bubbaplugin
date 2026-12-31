@@ -16,6 +16,13 @@
     overflow: visible;
   }
 
+  /* Non-home pages have legacy body padding. Let the header span that
+     shared gutter without changing the width of their page content. */
+  body:not(.bh-admin):not(.bh-home) > header.bh-site-header {
+    width: calc(100% + 2 * var(--bh-public-page-gutter, 0px)) !important;
+    margin-inline: calc(-1 * var(--bh-public-page-gutter, 0px)) !important;
+  }
+
   body:not(.bh-admin) .bh-site-header .bh-header-inner {
     width: 100% !important;
     max-width: 1440px !important;
