@@ -8,6 +8,7 @@ header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; bas
 require_once __DIR__.'/admin-session-guard.php';
 require_once __DIR__.'/db.php';
 require_once __DIR__.'/lib/listing-checker-cycle.php';
+require_once __DIR__.'/lib/listing-directory-schema.php';
 function bh_lcro_reply(int $status,array $data): never {
     http_response_code($status);
     echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);
@@ -40,6 +41,7 @@ try{
     $activity=$db->prepare('SELECT id FROM bh_activities WHERE id=?');$activity->execute([$id]);
     if(!$activity->fetchColumn())bh_lcro_reply(404,['ok'=>false,'error'=>'Listing not found.']);
     if($method==='POST'){
+        if(bh_listing_worker_identity_issues($db))bh_lcro_reply(409,['ok'=>false,'error'=>'Listing record identities are not verified. No individual check queued.']);
         // Use the exact worker lock; never race a running check or replace another queued target.
         if((int)$db->query("SELECT GET_LOCK('bh_listing_checker_health',0)")->fetchColumn()!==1)bh_lcro_reply(409,['ok'=>false,'error'=>'Health worker is busy. Please try again shortly.']);
         try{$accepted=bh_listing_request_health_one($db,(int)$id);}

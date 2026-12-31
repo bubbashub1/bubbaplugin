@@ -4,6 +4,7 @@ declare(strict_types=1);
 if(PHP_SAPI !== 'cli'){http_response_code(404);exit;}
 require_once __DIR__.'/db.php';
 require_once __DIR__.'/lib/listing-checker-cycle.php';
+require_once __DIR__.'/lib/listing-directory-schema.php';
 require_once __DIR__.'/lib/safe-fetch.php';
 require_once __DIR__.'/lib/listing-activity-evidence.php';
 require_once __DIR__.'/lib/listing-content-monitor.php';
@@ -19,6 +20,7 @@ if(($start<=$end&&($clock<$start||$clock>$end))||($start>$end&&$clock>$end&&$clo
 if((int)$db->query("SELECT GET_LOCK('bh_listing_checker_monitor',0)")->fetchColumn()!==1)exit;
 $runId=0;
 try{
+ if(bh_listing_worker_identity_issues($db)){fwrite(STDERR,"Listing Checker blocked: database record IDs are not verified. Requests, cursor and run history unchanged.\n");return;}
  if(!bh_listing_claim_day($db,'monitor',$now))return;
  $settings=bh_listing_worker_settings($db);
  // Reuse health run/finding categories to avoid a new table or enum migration.

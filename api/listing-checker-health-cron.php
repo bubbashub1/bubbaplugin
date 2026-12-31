@@ -33,6 +33,7 @@ try{
  $settings=bh_listing_worker_settings($db);$get=static fn($k,$d='')=>(string)($settings[$k]??$d);
  $now=new DateTimeImmutable('now',new DateTimeZone($get('timezone','Europe/London')));
  if(!bh_listing_worker_window_allowed($settings,'health',$now)){echo "Health worker disabled, paused or outside run window\n";return;}
+ if(bh_listing_worker_identity_issues($db)){fwrite(STDERR,"Listing Checker blocked: database record IDs are not verified. Requests, cursor and run history unchanged.\n");return;}
  try{$manualTarget=bh_listing_manual_health_target($settings);}catch(InvalidArgumentException $e){
   bh_listing_save_setting($db,'health_manual_target_id','0');
   fwrite(STDERR,"Invalid individual health check target; cleared without processing a batch\n");return;

@@ -158,6 +158,28 @@ function bh_listing_directory_write_issues(array $report): array
     return $issues;
 }
 
+/** A worker must not attach findings or cursor checkpoints to ambiguous record IDs.
+ * Read-only directory pages remain available. Unique, non-null IDs are enough
+ * for inspection; auto-increment is separately required for creating records. */
+function bh_listing_worker_identity_issues(PDO $db): array
+{
+    $tables=['bh_activities','bh_organisers','bh_venues','bh_listing_check_runs','bh_listing_check_findings','bh_listing_check_queue','bh_listing_discovery_terms'];
+    $in=implode(',',array_fill(0,count($tables),'?'));
+    $q=$db->prepare('SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('.$in.')');
+    $q->execute($tables);
+    $present=$q->fetchAll(PDO::FETCH_COLUMN);
+    $q=$db->prepare("SELECT TABLE_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (".$in.") AND COLUMN_NAME='id' AND IS_NULLABLE='NO'");
+    $q->execute($tables);
+    $nonNull=$q->fetchAll(PDO::FETCH_COLUMN);
+    $q=$db->prepare("SELECT TABLE_NAME,INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (".$in.") AND NON_UNIQUE=0 GROUP BY TABLE_NAME,INDEX_NAME HAVING COUNT(*)=1 AND SUM(CASE WHEN COLUMN_NAME='id' AND SUB_PART IS NULL THEN 1 ELSE 0 END)=1");
+    $q->execute($tables);
+    $unique=$q->fetchAll(PDO::FETCH_COLUMN);
+    $issues=[];
+    if(!in_array('bh_activities',$present,true))$issues[]='bh_activities is missing';
+    foreach($present as $table)if(!in_array($table,$nonNull,true)||!in_array($table,$unique,true))$issues[]=$table.'.id is not a verified unique non-null record identity';
+    return $issues;
+}
+
 /** Metadata compatibility only. Does not establish privileges or deployment readiness. */
 function bh_listing_directory_readiness(array $report): array
 {

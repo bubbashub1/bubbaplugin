@@ -30,6 +30,7 @@ $schema=bh_listing_directory_schema($db);
 $lock=$db->query("SELECT GET_LOCK('bh_listing_missing_research',0)")->fetchColumn();if((int)$lock!==1){echo "Research worker already running\n";exit;}
 $runId=0;
 try{
+ if(bh_listing_worker_identity_issues($db)){fwrite(STDERR,"Listing Checker blocked: database record IDs are not verified. Requests, cursor and run history unchanged.\n");return;}
  if(!bh_listing_claim_day($db,'research',$now)){echo "Not due or worker disabled/paused\n";return;}
  $settings=bh_listing_worker_settings($db);$get=static fn($k,$d='')=>(string)($settings[$k]??$d);
  if(!function_exists('curl_init')||!function_exists('simplexml_load_string')||!class_exists('DOMDocument'))throw new RuntimeException('PHP cURL and SimpleXML are required.');

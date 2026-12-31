@@ -35,6 +35,12 @@ try{
     bh_listing_save_setting($db,'health_enabled','1');bh_listing_save_setting($db,'health_paused','1');
     confirm_one(str_contains($run(),'paused'),'Paused health worker must not process the manual request');
     bh_listing_save_setting($db,'health_paused','0');
+    $db->exec('ALTER TABLE bh_activities DROP PRIMARY KEY');
+    confirm_one(str_contains($run(),'record IDs are not verified'),'Unsafe unindexed directory cannot process a queued check');
+    confirm_one(bh_listing_manual_health_target(bh_listing_worker_settings($db))===42,'Identity gate preserves individual request');
+    confirm_one((int)$db->query('SELECT COUNT(*) FROM bh_listing_check_runs')->fetchColumn()===0,'Identity gate creates no run');
+    confirm_one(bh_listing_cursor(bh_listing_worker_settings($db),'health')===['A group',41],'Identity gate preserves cursor');
+    $db->exec('ALTER TABLE bh_activities ADD PRIMARY KEY(id)');
     $result=json_decode($run(),true,512,JSON_THROW_ON_ERROR);
     confirm_one($result['processed']===1&&$result['manual_target_id']===42,'Only requested individual processed');
     confirm_one($result['remaining_first_check']===2,'Coverage includes unqueued existing listings');
