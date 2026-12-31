@@ -4091,8 +4091,9 @@ body:not(.bh-home){
   --ad-ink:#144400; --ad-forest:#1B4D3E; --ad-teal:#3c8e96;
   --ad-mint:#e7f1ea; --ad-pale:#d9eadf; --ad-line:#d8e6db; --ad-line-soft:#d9e5dc;
   --ad-font:Calibri,Arial,Helvetica,sans-serif;
-  padding-left:clamp(16px,3vw,50px)!important;
-  padding-right:clamp(16px,3vw,50px)!important;
+  --bh-public-page-gutter:clamp(16px,3vw,50px);
+  padding-left:var(--bh-public-page-gutter)!important;
+  padding-right:var(--bh-public-page-gutter)!important;
   overflow-x:hidden!important;
 }
 body:not(.bh-home) .app-shell,
@@ -4172,7 +4173,7 @@ body:not(.bh-home) .activity-reference-header .activity-sign-in{
   body:not(.bh-home) .activity-reference-header .main-nav::-webkit-scrollbar{display:none!important}
 }
 @media(max-width:650px){
-  body:not(.bh-home){padding-left:0!important;padding-right:0!important}
+  body:not(.bh-home){--bh-public-page-gutter:0px;padding-left:var(--bh-public-page-gutter)!important;padding-right:var(--bh-public-page-gutter)!important}
   body:not(.bh-home) > .site-header.activity-reference-header{margin:0!important;padding:8px 10px 12px!important;border-radius:0!important}
   body:not(.bh-home) .activity-reference-header .activity-header-top{flex-flow:row nowrap!important}
   body:not(.bh-home) .activity-reference-header .brand-logo{width:44px!important;height:44px!important;max-width:44px!important}
