@@ -49,6 +49,15 @@ const assert = require('node:assert/strict');
     assert.ok(actual.signIn.width>0 && actual.signIn.right<=actual.viewport+1,JSON.stringify(actual));
     assert.ok(actual.logo.right<=actual.controls.left+1 || actual.logo.bottom<=actual.controls.top+1,'wordmark and controls must not overlap');
     assert.ok(actual.search.right<=actual.viewport+1,JSON.stringify(actual));
+    // The sign-in route can auto-open its existing modal, which intentionally
+    // intercepts background clicks. Verify header geometry here; exercise the
+    // same menu and search controls on the other public routes below.
+    if (path.startsWith('/auth.html')) {
+      assert.ok(width<=1199 ? actual.menu.width>0 : actual.links.every(l=>l.box.width>0));
+      console.log('PASS auth banner gap',width,actual.gap,'actual hero gap',actual.heroTop-actual.header.bottom);
+      await page.close();
+      continue;
+    }
     if (width<=1199) {
       assert.ok(actual.menu.width>0);
       assert.equal(actual.nav.width,0);
