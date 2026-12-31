@@ -11,20 +11,11 @@ function bh_planner_response(int $status, array $data): never {
 }
 
 try {
-    require __DIR__ . '/db.php';
+    require_once __DIR__ . '/db.php';
     $db = bh_mysql();
 
     $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off');
-    if (session_status() !== PHP_SESSION_ACTIVE) {
-        session_set_cookie_params([
-            'lifetime' => 0,
-            'path' => '/',
-            'secure' => $secure,
-            'httponly' => true,
-            'samesite' => 'Lax',
-        ]);
-        session_start();
-    }
+    require_once __DIR__.'/user-session-policy.php'; bh_customer_session_guard();
 
     if (empty($_SESSION['bh_user_id'])) {
         bh_planner_response(401, ['ok' => false, 'error' => 'login_required', 'message' => 'Please sign in to sync your planner across devices.']);

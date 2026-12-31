@@ -3,7 +3,7 @@ declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 require_once __DIR__.'/db.php';
-if(session_status()!==PHP_SESSION_ACTIVE){session_name('BUBBAHUBSESSID');session_start();}
+require_once __DIR__.'/user-session-policy.php'; bh_customer_session_guard();
 function inboxReply(int $code,array $body):never{http_response_code($code);echo json_encode($body);exit;}
 try{
 $db=bh_mysql();$uid=(int)($_SESSION['bh_user_id']??0);

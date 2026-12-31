@@ -3,6 +3,8 @@ declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');
 require __DIR__.'/admin-session-guard.php';
 require __DIR__.'/db.php';
+require_once __DIR__.'/lib/venue-listing-assignment.php';
+header('Cache-Control: no-store');
 function reply(int $status,array $data):never{http_response_code($status);echo json_encode($data,JSON_UNESCAPED_UNICODE);exit;}
 try{
  $db=bh_mysql();
@@ -13,6 +15,18 @@ try{
  if(!is_array($data))reply(400,['ok'=>false,'error'=>'Invalid JSON']);
  if(!hash_equals($_SESSION['bh_venue_csrf'],(string)($data['csrf']??'')))reply(403,['ok'=>false,'error'=>'Invalid security token']);
  $action=(string)($data['action']??'');
+ if(in_array($action,['listing_assignments','assign_listings'],true)){
+  $venueId=filter_var($data['venue_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$venueId)reply(422,['ok'=>false,'error'=>'Choose a valid venue.']);
+  if($action==='listing_assignments'){
+   $state=bh_venue_assignment_state($db,$venueId);
+   $state['activities']=$db->query("SELECT id,title,status FROM bh_activities ORDER BY title,id")->fetchAll(PDO::FETCH_ASSOC);
+   reply(200,['ok'=>true]+$state);
+  }
+  if(!is_array($data['listing_ids']??null))reply(422,['ok'=>false,'error'=>'Choose listings.']);
+  $result=bh_venue_assignment_save($db,$venueId,$data['listing_ids'],$data['version']??null);
+  reply(200,['ok'=>true,'message'=>$result['added'].' added, '.$result['removed'].' removed.']+$result);
+ }
  if($action==='bulk_delete_preview'||$action==='bulk_delete'){
   $ids=$data['ids']??null;
   if(!is_array($ids)||count($ids)<1||count($ids)>100)reply(422,['ok'=>false,'error'=>'Select 1–100 venues']);
@@ -27,6 +41,7 @@ try{
   if($action==='bulk_delete_preview'){$db->rollBack();reply(200,['ok'=>true,'eligible'=>$eligible,'blocked'=>$blocked]);}
   if(($data['confirm']??'')!=='DELETE'){$db->rollBack();reply(422,['ok'=>false,'error'=>'Type DELETE to confirm']);}
   if($blocked){$db->rollBack();reply(409,['ok'=>false,'error'=>'Some selected venues now have linked sessions. No venues deleted. Refresh preview and remap those sessions individually.','blocked'=>$blocked]);}
+  bh_venue_assert_legacy_remap_safe($db,$clean);
   $q=$db->prepare("DELETE FROM bh_venues WHERE id IN ($marks)");$q->execute($clean);$deleted=$q->rowCount();$db->commit();reply(200,['ok'=>true,'deleted'=>$deleted]);
  }
  if($action==='bulk_update'){
@@ -93,6 +108,7 @@ try{
   if($action==='delete_preview'){$db->rollBack();reply(200,['ok'=>true,'venue'=>$source,'listing'=>$activity,'has_listing'=>$activity!==null,'sessions'=>$sessions,'candidates'=>$candidates]);}
   $target=filter_var($data['target_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(($data['confirm']??'')!=='DELETE'||($sessions>0&&!$target)){$db->rollBack();reply(422,['ok'=>false,'error'=>'Type DELETE and select a replacement when sessions are linked']);}
+  bh_venue_assert_legacy_remap_safe($db,[$id]);
   if($target){
    if($target===$id){$db->rollBack();reply(422,['ok'=>false,'error'=>'Choose a different venue']);}
    $q=$db->prepare('SELECT activity_id FROM bh_venues WHERE id=? FOR UPDATE');$q->execute([$target]);$targetActivity=$q->fetchColumn();
@@ -112,9 +128,12 @@ try{
   $rows=[];foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row)$rows[(int)$row['id']]=$row;
   if(count($rows)!==2){$db->rollBack();reply(404,['ok'=>false,'error'=>'Venue not found']);}
   if((int)$rows[$source]['activity_id']!==(int)$rows[$target]['activity_id']){$db->rollBack();reply(409,['ok'=>false,'error'=>'These venues belong to different activities. Cross-activity merging needs a shared venue model; no records changed.']);}
+  bh_venue_assert_legacy_remap_safe($db,[$source,$target]);
   $q=$db->prepare('UPDATE bh_sessions SET venue_id=? WHERE venue_id=?');$q->execute([$target,$source]);$moved=$q->rowCount();
   $q=$db->prepare('DELETE FROM bh_venues WHERE id=?');$q->execute([$source]);
   $db->commit();reply(200,['ok'=>true,'sessions_moved'=>$moved]);
  }
  reply(400,['ok'=>false,'error'=>'Unknown action']);
-}catch(Throwable $e){if(isset($db)&&$db->inTransaction())$db->rollBack();reply(500,['ok'=>false,'error'=>'Venue operation failed; no partial merge was saved']);}
+}catch(InvalidArgumentException|DomainException $e){if(isset($db)&&$db->inTransaction())$db->rollBack();reply(409,['ok'=>false,'error'=>$e->getMessage()]);}
+catch(Throwable $e){if(isset($db)&&$db->inTransaction())$db->rollBack();reply(500,['ok'=>false,'error'=>'Venue operation failed; no partial merge was saved']);}
+

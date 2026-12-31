@@ -1,35 +1,28 @@
 <?php
 declare(strict_types=1);
 
-// Keep admin authentication on the exact same PHP session configuration as
-// /api/auth.php so the login survives navigation across browsers.
-$secure = (!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off');
-
-// Use a dedicated cookie name so WordPress or another PHP application on the
-// same domain cannot overwrite the admin session cookie.
-if (session_status() !== PHP_SESSION_ACTIVE) {
-    ini_set('session.use_strict_mode', '1');
-    ini_set('session.use_only_cookies', '1');
-    session_name('BUBBAHUB_ADMINSESSID');
-    session_set_cookie_params([
-        'lifetime' => 0,
-        'path' => '/',
-        'secure' => $secure,
-        'httponly' => true,
-        'samesite' => 'Lax',
-    ]);
-    session_start();
-}
+require_once __DIR__.'/api/admin-session-policy.php';
+$bhAdminStarted = bh_admin_start_session();
 
 header('Content-Type: application/json; charset=utf-8');
-header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
+header('X-Content-Type-Options: nosniff');
 header('Pragma: no-cache');
 
 function respond(int $s, array $d): void {
+    if (session_status() === PHP_SESSION_ACTIVE && session_name() === BH_ADMIN_SESSION_NAME && !bh_session_persist()) {
+        error_log('Admin session persistence failed');
+        $s = 503;
+        $d = ['ok'=>false,'error'=>'admin_session_unavailable'];
+    }
     http_response_code($s);
     echo json_encode($d);
-    session_write_close();
     exit;
+}
+
+if (!$bhAdminStarted) {
+    if (session_status() === PHP_SESSION_ACTIVE && session_name() !== BH_ADMIN_SESSION_NAME) respond(401, ['ok'=>false,'error'=>'admin_login_required']);
+    respond(503, ['ok'=>false,'error'=>'admin_session_unavailable']);
 }
 
 // Root deployment: resolve the server-only configuration without exposing it to the browser.
@@ -60,15 +53,9 @@ if ($a === 'login') {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
         respond(405, ['ok'=>false, 'error'=>'POST required']);
     }
-    $origin = (string)($_SERVER['HTTP_ORIGIN'] ?? '');
-    if ($origin !== '') {
-        $originHost = parse_url($origin, PHP_URL_HOST);
-        $requestHost = explode(':', (string)($_SERVER['HTTP_HOST'] ?? ''))[0];
-        if (!$originHost || strcasecmp($originHost, $requestHost) !== 0) {
-            respond(403, ['ok'=>false, 'error'=>'Invalid request origin']);
-        }
-    }
+    if (!bh_admin_same_origin($_SERVER, false)) respond(403, ['ok'=>false,'error'=>'Invalid request origin']);
 
+    if (!bh_admin_json_request($_SERVER)) respond(415, ['ok'=>false,'error'=>'JSON required']);
     $i = json_decode((string)file_get_contents('php://input'), true);
     $u = is_array($i) ? trim((string)($i['username'] ?? '')) : '';
     $p = is_array($i) ? (string)($i['password'] ?? '') : '';
@@ -79,11 +66,10 @@ if ($a === 'login') {
         respond(401, ['ok'=>false, 'error'=>'Invalid username or password.']);
     }
 
-    session_regenerate_id(true);
+    if (!bh_admin_clear_session()) respond(503, ['ok'=>false,'error'=>'Could not initialise admin session.']);
     $_SESSION['bh_admin_authenticated'] = true;
     $_SESSION['bh_admin_username'] = $eu;
     $_SESSION['bh_admin_last_activity'] = time();
-    session_write_close();
     respond(200, ['ok'=>true]);
 }
 
@@ -91,33 +77,25 @@ if ($a === 'logout') {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
         respond(405, ['ok'=>false, 'error'=>'POST required']);
     }
-    $origin = (string)($_SERVER['HTTP_ORIGIN'] ?? '');
-    if ($origin !== '') {
-        $originHost = parse_url($origin, PHP_URL_HOST);
-        $requestHost = explode(':', (string)($_SERVER['HTTP_HOST'] ?? ''))[0];
-        if (!$originHost || strcasecmp($originHost, $requestHost) !== 0) {
-            respond(403, ['ok'=>false, 'error'=>'Invalid request origin']);
-        }
-    }
-    // Admin authentication is separate from the family account. Remove only
-    // the admin flag so My Hub/family session remains signed in.
-    unset($_SESSION['bh_admin_authenticated'], $_SESSION['bh_admin_username'], $_SESSION['bh_admin_last_activity'], $_SESSION['bh_admin_csrf'], $_SESSION['bh_live_baseline_csrf']);
+    if (!bh_admin_same_origin($_SERVER, false)) respond(403, ['ok'=>false,'error'=>'Invalid request origin']);
+    if (!bh_admin_clear_session()) respond(503, ['ok'=>false,'error'=>'admin_session_unavailable']);
     respond(200, ['ok'=>true]);
 }
 
-if ($a === 'heartbeat') {
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') respond(405, ['ok'=>false, 'error'=>'POST required']);
-    if (empty($_SESSION['bh_admin_authenticated'])) respond(401, ['ok'=>false, 'error'=>'Admin login required.']);
-    $last = (int)($_SESSION['bh_admin_last_activity'] ?? 0);
-    if ($last < 1 || time() - $last > 1800) {
-        unset($_SESSION['bh_admin_authenticated'], $_SESSION['bh_admin_username'], $_SESSION['bh_admin_last_activity']);
-        respond(401, ['ok'=>false, 'error'=>'Admin session expired.']);
+if ($a === 'heartbeat' || $a === 'check') {
+    if ($a === 'heartbeat') {
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') respond(405, ['ok'=>false,'error'=>'POST required']);
+        if (!bh_admin_same_origin($_SERVER,false)) respond(403, ['ok'=>false,'error'=>'Invalid request origin']);
+    } elseif (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
+        respond(405, ['ok'=>false,'error'=>'GET required']);
     }
-    $_SESSION['bh_admin_last_activity'] = time();
+    $state = bh_admin_session_state($_SESSION,session_name(),time());
+    if ($state !== 'valid') {
+        if ($state === 'admin_session_expired') bh_admin_clear_session();
+        respond(401, ['ok'=>false,'error'=>$state]);
+    }
+    // A passive check must not extend the idle deadline.
+    if ($a === 'heartbeat') $_SESSION['bh_admin_last_activity'] = time();
     respond(200, ['ok'=>true]);
 }
-if (empty($_SESSION['bh_admin_authenticated'])) {
-    respond(401, ['ok'=>false, 'error'=>'Admin login required.']);
-}
-respond(200, ['ok'=>true]);
-?>
+respond(400, ['ok'=>false,'error'=>'Unknown action']);

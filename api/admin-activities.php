@@ -1,10 +1,14 @@
 <?php
 declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8'); header('Cache-Control: no-store');
-$secure=(!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off'); session_set_cookie_params(['lifetime'=>0,'path'=>'/','secure'=>$secure,'httponly'=>true,'samesite'=>'Lax']); ini_set('session.use_strict_mode', '1');
-ini_set('session.use_only_cookies', '1');
-session_name('BUBBAHUB_ADMINSESSID');
-session_start();
+require_once __DIR__.'/admin-session-guard.php';
+$method=$_SERVER['REQUEST_METHOD']??'GET';
+if(!in_array($method,['GET','POST'],true)){
+    http_response_code(405);echo json_encode(['ok'=>false,'error'=>'method_not_allowed']);exit;
+}
+if($method==='POST'&&!bh_admin_same_origin($_SERVER,false)){
+    http_response_code(403);echo json_encode(['ok'=>false,'error'=>'invalid_request_origin']);exit;
+}
 function bh_admin_response(int $status,array $data): never{http_response_code($status);echo json_encode($data,JSON_UNESCAPED_SLASHES);exit;}
 
 /** Copy direct Facebook CDN images into Bubba Hub storage so listings never depend on hotlinked URLs. */
@@ -25,8 +29,7 @@ function bh_localise_fb_image(string $url): string {
  if(file_put_contents($path,$bytes,LOCK_EX)===false)bh_admin_response(500,['ok'=>false,'error'=>'Bubba Hub could not save the Facebook image locally.']);
  return 'uploads/activities/'.$name;
 }
-if(empty($_SESSION['bh_admin_authenticated']))bh_admin_response(401,['ok'=>false,'error'=>'Admin login required.']);
-try{require __DIR__.'/db.php';$db=bh_mysql();
+try{require __DIR__.'/db.php';$db=bh_mysql(); require_once __DIR__.'/lib/venue-listing-assignment.php';
  $_SESSION['bh_listing_csrf']??=bin2hex(random_bytes(32));
  // Activity-specific social URLs: preserve independently of shared organiser details.
  $socialCols=$db->query("SHOW COLUMNS FROM bh_activities")->fetchAll(PDO::FETCH_COLUMN);
@@ -47,9 +50,10 @@ try{require __DIR__.'/db.php';$db=bh_mysql();
  if($_SERVER['REQUEST_METHOD']==='GET'&&($_GET['action']??'')==='organisations'){ $q=$db->query("SELECT id,organisation_name FROM bh_organisers WHERE organisation_name IS NOT NULL AND organisation_name<>'' ORDER BY organisation_name,id LIMIT 5000");bh_admin_response(200,['ok'=>true,'data'=>$q->fetchAll(PDO::FETCH_ASSOC)]); }
  if($_SERVER['REQUEST_METHOD']==='GET'&&($_GET['action']??'')==='leaders'){
   $hasUserId=(bool)$db->query("SHOW COLUMNS FROM bh_organisers LIKE 'user_id'")->fetch();
-  $join=$hasUserId?'u.id=o.user_id':'u.email=o.email';
+  if(!$hasUserId)bh_admin_response(409,['ok'=>false,'error'=>'Verified leader account links are required. Ask Bubba Hub support to review legacy records.']);
+  $join='u.id=o.user_id';
   $organiserStatusFilter=$db->query("SHOW COLUMNS FROM bh_organisers LIKE 'status'")->fetch()?" AND o.status<>'suspended'":"";
-  $q=$db->query("SELECT o.id,o.organisation_name,u.email FROM bh_organisers o JOIN bh_users u ON ".$join." WHERE u.role='leader' AND u.status='active'".$organiserStatusFilter." ORDER BY o.organisation_name,o.id");
+  $q=$db->query("SELECT o.id,o.organisation_name,u.email FROM bh_organisers o JOIN bh_users u ON ".$join." WHERE u.role='leader' AND u.status='active' AND NOT EXISTS (SELECT 1 FROM bh_organisers other WHERE other.user_id=u.id AND other.id<>o.id)".$organiserStatusFilter." ORDER BY o.organisation_name,o.id");
   bh_admin_response(200,['ok'=>true,'data'=>$q->fetchAll(),'csrf'=>$_SESSION['bh_listing_csrf']]);
  }
  $venueBookingColumn=false;try{$venueBookingColumn=(bool)$db->query("SHOW COLUMNS FROM bh_venues LIKE 'booking_url'")->fetch();if(!$venueBookingColumn&&$_SERVER['REQUEST_METHOD']==='POST'){$db->exec("ALTER TABLE bh_venues ADD COLUMN booking_url VARCHAR(2048) NULL DEFAULT NULL");$venueBookingColumn=true;}}catch(Throwable $ignored){}
@@ -110,6 +114,7 @@ try{require __DIR__.'/db.php';$db=bh_mysql();
   try{
    $q=$db->prepare("SELECT id FROM bh_venues WHERE activity_id=? ORDER BY id FOR UPDATE");$q->execute([$id]);$venueIds=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));
    if(count($venueIds)<2||!in_array($venueId,$venueIds,true)||!in_array($targetId,$venueIds,true))throw new RuntimeException('Invalid venue selection. Keep at least one location.');
+   bh_venue_assert_legacy_remap_safe($db,[$venueId,$targetId]);
    $q=$db->prepare("SELECT COUNT(*) FROM bh_sessions WHERE venue_id=?");$q->execute([$venueId]);$moved=(int)$q->fetchColumn();
    $db->prepare("UPDATE bh_sessions SET venue_id=? WHERE venue_id=?")->execute([$targetId,$venueId]);
    $db->prepare("DELETE FROM bh_venues WHERE id=? AND activity_id=?")->execute([$venueId,$id]);
@@ -129,6 +134,7 @@ try{require __DIR__.'/db.php';$db=bh_mysql();
     $key=$name.'|'.$postcodeKey;$vid=(int)$venue['id'];
     if(!isset($keepers[$key])){$keepers[$key]=$vid;continue;}
     $target=$keepers[$key];
+    bh_venue_assert_legacy_remap_safe($db,[$vid,$target]);
     $count=$db->prepare("SELECT COUNT(*) FROM bh_sessions WHERE venue_id=?");$count->execute([$vid]);$moved+=(int)$count->fetchColumn();
     $db->prepare("UPDATE bh_sessions SET venue_id=? WHERE venue_id=?")->execute([$target,$vid]);
     $db->prepare("DELETE FROM bh_venues WHERE id=? AND activity_id=?")->execute([$vid,$id]);$removed++;
@@ -151,9 +157,10 @@ try{require __DIR__.'/db.php';$db=bh_mysql();
    }else{
     $organiserId=(int)($input['organiser_id']??0);
     $hasUserId=(bool)$db->query("SHOW COLUMNS FROM bh_organisers LIKE 'user_id'")->fetch();
-    $join=$hasUserId?'u.id=o.user_id':'u.email=o.email';
+    if(!$hasUserId){$db->rollBack();bh_admin_response(409,['ok'=>false,'error'=>'Verified leader account links are required. Ask Bubba Hub support to review legacy records.']);}
+    $join='u.id=o.user_id';
     $organiserStatusFilter=$db->query("SHOW COLUMNS FROM bh_organisers LIKE 'status'")->fetch()?" AND o.status<>'suspended'":"";
-    $q=$db->prepare("SELECT o.id FROM bh_organisers o JOIN bh_users u ON ".$join." WHERE o.id=? AND u.role='leader' AND u.status='active'".$organiserStatusFilter." LIMIT 1");$q->execute([$organiserId]);
+    $q=$db->prepare("SELECT o.id FROM bh_organisers o JOIN bh_users u ON ".$join." WHERE o.id=? AND u.role='leader' AND u.status='active' AND NOT EXISTS (SELECT 1 FROM bh_organisers other WHERE other.user_id=u.id AND other.id<>o.id)".$organiserStatusFilter." LIMIT 1");$q->execute([$organiserId]);
     if(!$q->fetch()){$db->rollBack();bh_admin_response(422,['ok'=>false,'error'=>'Choose an active registered leader organisation.']);}
     $db->prepare("UPDATE bh_activities SET organiser_id=? WHERE id=?")->execute([$organiserId,$id]);
    }
@@ -316,5 +323,6 @@ try{require __DIR__.'/db.php';$db=bh_mysql();
   }
   $db->commit();bh_admin_response(200,['ok'=>true,'id'=>$id,'action'=>$action,'sessions_saved'=>$savedSessionCount]);
  }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
-}catch(Throwable $e){bh_admin_response(500,['ok'=>false,'error_type'=>get_class($e),'error'=>$e->getMessage()]);}
+}catch(DomainException $e){bh_admin_response(409,['ok'=>false,'error'=>$e->getMessage()]);}
+catch(Throwable $e){error_log('Admin activities: '.get_class($e).' '.$e->getMessage());bh_admin_response(500,['ok'=>false,'error'=>'The listing operation could not be completed. Please try again or contact support.']);}
 ?>

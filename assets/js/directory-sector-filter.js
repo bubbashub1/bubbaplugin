@@ -38,7 +38,9 @@
     const emptyIcon=document.getElementById("directorySectorEmptyIcon");
     const emptyText=document.getElementById("directorySectorEmptyText");
     function activate(key,updateUrl,triggerView){
-      if(!sectors[key])key="listings";
+      const aliases={"childcare-schools":"childcare","places-days-out":"places","school-clubs":"clubs"};
+      if(Object.prototype.hasOwnProperty.call(aliases,key))key=aliases[key];
+      if(!Object.prototype.hasOwnProperty.call(sectors,key))key="listings";
       select.value=key;
       const live=key==="listings"||key==="events"||key==="businesses";
       content.hidden=!live;

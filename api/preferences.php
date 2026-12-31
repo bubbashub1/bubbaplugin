@@ -16,12 +16,9 @@ function bh_preferences_default(): array{
     ];
 }
 try{
-    require __DIR__.'/db.php';
+    require_once __DIR__.'/db.php';
     $secure=(!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off');
-    if(session_status()!==PHP_SESSION_ACTIVE){
-        session_set_cookie_params(['lifetime'=>0,'path'=>'/','secure'=>$secure,'httponly'=>true,'samesite'=>'Lax']);
-        session_start();
-    }
+    require_once __DIR__.'/user-session-policy.php'; bh_customer_session_guard();
     $userId=(int)($_SESSION['bh_user_id']??0);
     $adminOnly=!empty($_SESSION['bh_admin_authenticated'])&&$userId<1;
     if($userId<1&&!$adminOnly) bh_preferences_json(401,['ok'=>false,'error'=>'login_required','message'=>'Please sign in to save your preferences.']);

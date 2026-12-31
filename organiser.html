@@ -49,11 +49,11 @@
       const raw = String(value || "").trim();
       if (!raw) return "";
       if (/^https?:\/\//i.test(raw) || raw.startsWith("/")) return raw;
-      if (raw.startsWith("images/") || raw.startsWith("assets/")) return raw;
+      if (/^(?:images|assets|uploads|wp-content\/uploads)\//.test(raw)) return "/" + raw;
       if (raw === "gemini_generated_image_20260930-190428-b9e652.png") {
         return "/wp-content/uploads/logo/logoheader.png";
       }
-      return "images/logos/" + raw;
+      return "/images/logos/" + raw;
     };
 
     const safeExternalUrl = value => {
@@ -202,7 +202,7 @@
     const activityUrl = activity => {
       if (typeof bhActivityUrl === "function") return bhActivityUrl(activity);
       const slug = activity.slug || activity.id || "";
-      return "activity.html?slug=" + encodeURIComponent(slug) + "&id=" + encodeURIComponent(activity.id || "");
+      return "/activity.html?slug=" + encodeURIComponent(slug) + "&id=" + encodeURIComponent(activity.id || "");
     };
 
     const renderActivity = activity => {
@@ -353,7 +353,7 @@
             <span class="eyebrow">Organiser storefront</span>
             <h1>Organiser not found</h1>
             <p>No organiser was specified in this link.</p>
-            <a class="button button-primary" href="directory.html">Find activities</a>
+            <a class="button button-primary" href="/directory.html">Find activities</a>
           </section>`;
         return;
       }
@@ -375,7 +375,7 @@
               <span class="eyebrow">Organiser storefront</span>
               <h1>Organiser not found</h1>
               <p>We couldn’t find this organiser on Bubba Hub.</p>
-              <a class="button button-primary" href="directory.html">Find activities</a>
+              <a class="button button-primary" href="/directory.html">Find activities</a>
             </section>`;
           return;
         }
@@ -400,7 +400,7 @@
         const email = String(first.organiser_email || publicContent.email || "").trim();
         const phone = String(first.organiser_phone || publicContent.phone || "").replace(/[^+\d]/g, "");
         const faqs = Array.isArray(publicContent.faqs) ? publicContent.faqs : [];
-        const termsUrl = "organiser/" + encodeURIComponent(organiserSlug) + "/terms.html";
+        const termsUrl = "/organiser/" + encodeURIComponent(organiserSlug) + "/terms.html";
 
         document.title = name + " · Bubba Hub";
 
@@ -500,7 +500,7 @@
               <h2>Need a little help?</h2>
               <p>Questions about an activity, booking or what to expect? Contact the organiser directly, or contact Bubba Hub if you need help finding the right information.</p>
               <div class="organiser-actions">
-                <a class="button button-soft" href="help-support.html">Bubba Hub support</a>
+                <a class="button button-soft" href="/help-support.html">Bubba Hub support</a>
               </div>
             </div>
           </section>
@@ -519,7 +519,7 @@
           </section>
 
           <div class="organiser-back">
-            <a class="button button-soft" href="directory.html">← Back to activities</a>
+            <a class="button button-soft" href="/directory.html">← Back to activities</a>
           </div>
         `;
 
@@ -599,7 +599,7 @@
           <section class="organiser-empty">
             <h1>Organiser unavailable</h1>
             <p>We couldn’t load this organiser right now.</p>
-            <a class="button button-primary" href="directory.html">Back to activities</a>
+            <a class="button button-primary" href="/directory.html">Back to activities</a>
           </section>`;
       }
     };

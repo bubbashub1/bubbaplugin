@@ -94,6 +94,27 @@ function bh_mysql(): PDO {
         ? dirname($documentRoot) . '/database-config-' . $environmentName . '.php'
         : null;
 
+    // Staging must never silently fall back to shared production credentials.
+    // The hosting deployment uses staging_html as its document root.
+    $requestHost = rtrim(strtolower((string)preg_replace('/:\d+$/', '', (string)($_SERVER['HTTP_HOST'] ?? ''))), '.');
+    $isStaging = $environmentName === 'staging_html' || $requestHost === 'staging.bubbahub.co.uk';
+    // A staging virtual host must not read a production-named private config,
+    // even if the host is accidentally mapped to the wrong document root.
+    if ($isStaging && $environmentName !== 'staging_html') {
+        $environmentConfig = dirname($documentRoot) . '/database-config-staging_html.php';
+    }
+    if ($isStaging && (!$environmentConfig || !is_file($environmentConfig))) {
+        $stagingRoot = realpath(dirname(__DIR__));
+        $wpPath = realpath(dirname(__DIR__) . '/wp-config.php');
+        if ($stagingRoot === false || basename($stagingRoot) !== 'staging_html' || $wpPath !== $stagingRoot . '/wp-config.php') {
+            throw new RuntimeException('Staging requires a private environment-specific database configuration.');
+        }
+        $stagingWp = bh_read_wp_config_constants($wpPath);
+        if (($stagingWp['DB_NAME'] ?? '') !== 'SCSTAGING-353034334ce5' || ($stagingWp['DB_HOST'] ?? '') !== 'wpdb-31.hosting.stackcp.net') {
+            throw new RuntimeException('Staging WordPress database identity does not match the approved staging database.');
+        }
+    }
+
     // Prefer an environment-specific private DB file, then inspect the
     // shared deployment config and legacy locations. A deployment config
     // without DB keys must never prevent later candidates being checked.
@@ -105,6 +126,8 @@ function bh_mysql(): PDO {
         '/github-deploy-config.php',
         __DIR__ . '/config.php',
     ]);
+
+    if ($isStaging) $configCandidates = [$environmentConfig];
 
     $config = null;
     $dbConfig = [];
@@ -153,7 +176,7 @@ function bh_mysql(): PDO {
 
     // Last resort: read literal DB constants from this environment's WordPress
     // config. Never include wp-config.php, because it bootstraps WordPress.
-    if (!is_array($config) && $documentRoot !== '') {
+    if (!$isStaging && !is_array($config) && $documentRoot !== '') {
         $wpConfigCandidates = [
             $documentRoot . '/wp-config.php',
             dirname($documentRoot) . '/wp-config.php',
@@ -183,6 +206,13 @@ function bh_mysql(): PDO {
         }
     }
 
+    if ($isStaging && !is_array($config) && isset($stagingWp)) {
+        $host = $stagingWp['DB_HOST'];
+        $name = $stagingWp['DB_NAME'];
+        $user = $stagingWp['DB_USER'] ?? '';
+        $pass = $stagingWp['DB_PASSWORD'] ?? '';
+        if ($user !== '' && $pass !== '') $config = ['mysql_charset' => $stagingWp['DB_CHARSET'] ?? 'utf8mb4'];
+    }
     if (!is_array($config)) {
         throw new RuntimeException(
             'No complete server database configuration was found. Missing: ' .

@@ -3,7 +3,7 @@ declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 require_once __DIR__.'/db.php';
-session_start();
+require_once __DIR__.'/user-session-policy.php'; bh_customer_session_guard();
 function bh_ls_json(int $status,array $data): never { http_response_code($status); echo json_encode($data); exit; }
 if (!isset($_SESSION['bh_user_id']) || !(int)$_SESSION['bh_user_id']) bh_ls_json(401,['ok'=>false,'error'=>'login_required']);
 $userId=(int)$_SESSION['bh_user_id']; $db=bh_mysql();

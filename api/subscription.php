@@ -3,8 +3,8 @@ declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 try{
- require __DIR__.'/db.php';
- if(session_status()!==PHP_SESSION_ACTIVE)session_start();
+ require_once __DIR__.'/db.php';
+ require_once __DIR__.'/user-session-policy.php'; bh_customer_session_guard();
  $uid=(int)($_SESSION['bh_user_id']??0);
  if(!$uid){http_response_code(401);echo json_encode(['ok'=>false,'error'=>'login_required']);exit;}
  $db=bh_mysql();

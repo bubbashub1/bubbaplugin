@@ -2,11 +2,10 @@
 declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
-$secure=(!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off');
-session_set_cookie_params(['lifetime'=>0,'path'=>'/','secure'=>$secure,'httponly'=>true,'samesite'=>'Lax']);
-session_start();
+require_once __DIR__.'/user-session-policy.php';
+bh_customer_session_guard(false);
 function bh_activate_response(int $status,array $data): never{http_response_code($status);echo json_encode($data,JSON_UNESCAPED_SLASHES);exit;}
-require __DIR__.'/db.php';
+require_once __DIR__.'/db.php';
 $db=bh_mysql();
 $db->exec("CREATE TABLE IF NOT EXISTS bh_account_activation_tokens (
  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -39,7 +38,7 @@ $token=trim((string)($body['token']??''));
 $code=preg_replace('/\D+/','',(string)($body['code']??''));
 $password=(string)($body['password']??'');
 $confirm=(string)($body['confirm_password']??$body['password_confirm']??'');
-if($token===''||!preg_match('/^\d{6}$/',$code)||strlen($password)<8||$password!==$confirm)bh_activate_response(422,['ok'=>false,'error'=>'activation_details_invalid','message'=>'Enter the 6-digit one-time code and choose a password of at least 8 characters.']);
+if($token===''||!preg_match('/^\d{6}$/',$code)||strlen($password)<8||strlen($password)>72||$password!==$confirm)bh_activate_response(422,['ok'=>false,'error'=>'activation_details_invalid','message'=>'Enter the 6-digit one-time code and choose a password of at least 8 characters.']);
 
 $hash=hash('sha256',$token);
 $db->beginTransaction();
@@ -51,10 +50,9 @@ try{
   $db->prepare("UPDATE bh_users SET password_hash=?,status='active',role=CASE WHEN role='family' THEN 'leader' ELSE role END WHERE id=?")->execute([password_hash($password,PASSWORD_DEFAULT),(int)$row['user_id']]);
   $db->prepare("UPDATE bh_account_activation_tokens SET used_at=NOW() WHERE id=? AND used_at IS NULL")->execute([(int)$row['id']]);
   $db->commit();
-  session_regenerate_id(true);
-  $_SESSION['bh_user_id']=(int)$row['user_id'];
-  $_SESSION['bh_csrf']=bin2hex(random_bytes(24));
-  bh_activate_response(200,['ok'=>true,'authenticated'=>true,'user'=>['id'=>(int)$row['user_id'],'email'=>$row['email'],'role'=>'leader','status'=>'active'],'csrf'=>$_SESSION['bh_csrf'],'redirect'=>'leader-portal.html']);
+  // Activation configures credentials; use the native login and its verification gates.
+  bh_customer_clear();
+  bh_activate_response(200,['ok'=>true,'authenticated'=>false,'redirect'=>'/auth.html?context=leader']);
 }catch(Throwable $e){
   if($db->inTransaction())$db->rollBack();
   bh_activate_response(500,['ok'=>false,'error'=>'activation_failed','message'=>'The account could not be activated. Please try again.']);

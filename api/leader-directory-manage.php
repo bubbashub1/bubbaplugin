@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');header('Cache-Control: no-store');header('X-Content-Type-Options: nosniff');
-ini_set('session.use_strict_mode','1');ini_set('session.use_only_cookies','1');if(session_status()!==PHP_SESSION_ACTIVE){session_name('BUBBAHUBSESSID');session_start();}
+ini_set('session.use_strict_mode','1');ini_set('session.use_only_cookies','1');require_once __DIR__.'/user-session-policy.php'; bh_customer_session_guard();
 function ldm(int $c,array $d):never{http_response_code($c);echo json_encode($d,JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);exit;}
 $map=['event'=>'bh_directory_events','business'=>'bh_directory_businesses','childcare'=>'bh_directory_childcare','place'=>'bh_directory_places','school_club'=>'bh_directory_school_clubs'];
 require_once __DIR__.'/db.php';$db=bh_mysql();
