@@ -128,3 +128,41 @@ The scheduled workers now refuse to attach findings, create runs, advance cursor
 ### Staging ID aggregate results (31 December)
 
 An authorised counts-only integrity check found 1,308 activities, 320 organisers, 1,037 venues, one modern schedule and 237 legacy sessions. All five showed zero duplicate IDs. One organiser and one legacy session have an invalid ID; the earlier column metadata shows both IDs are non-null unsigned integers, so the invalid value is zero. Do not delete either record, assume zero references belong to that organiser, or rely on ALTER TABLE implicitly renumbering zero values. To verify reference semantics, run the separate [counts-only zero-reference audit](../database/audits/staging-zero-id-references.sql) on the existing staging schema. This checks explicit organiser fields and a possible notification slot reference; application-level/polymorphic references and real FKs still need review. Any new identity mapping must preserve the records, use a verified positive destination and explicit agreement, and be tested in disposable storage plus backup/rollback review before a hosting change. The worker guard additionally probes indexed IDs for non-positive values, including timetable IDs when present; no identity repairs or migrations were executed.
+
+
+### Identity repair review (no database changes)
+
+The supplied aggregate results confirm all seven inspected objects are InnoDB
+base tables. The five core directory tables contain 2,903 rows with no excess
+duplicate/null IDs; one organiser and one session nevertheless have ID zero.
+Activities (1,308), venues (1,037) and schedules (1) have no zero IDs. The
+activity/venue junction has no excess duplicate/null pairs. The user table
+contains 18 rows, with three excess duplicate/null identities and four null or
+zero IDs. Do not infer account ownership from these counts or merge, delete or
+renumber accounts. Production metadata in the supplied export reports generated
+primary IDs and the composite junction primary key; it is a comparison only.
+
+A new CLI-only review planner, `api/listing-checker-identity-plan.php`, performs
+metadata and aggregate SELECTs using the existing database connection. It requires
+an independently verified staging database name (`BH_APPROVED_STAGING_DATABASE`)
+and connection fingerprint (`BH_APPROVED_STAGING_FINGERPRINT`) from the
+approved staging preflight/diagnostic. It requires the hosting staging_html
+document root and refuses a mismatched target or web
+requests. It has no apply mode and returns only counts, reasons and candidate SQL
+text, not data rows. A blocked table results in a nonzero exit code. There is no
+need for the administrator to rerun individual count queries.
+
+Only activities, venues, schedules and the activity/venue junction can qualify
+for an additive key proposal, subject to fresh positive unique IDs/pairs,
+matching unsigned BIGINT definitions, no conflicting primary/generated IDs,
+visible foreign-key dependencies or triggers, and expected column attributes.
+The junction still needs a positive-ID check. Organisers, sessions and users
+remain manual-review-only even if a later count appears clean. Existing compliant
+keys are a no-op. Metadata visibility can be incomplete: explicitly review
+grants, cross-schema dependencies, related rows, triggers and application-level
+references; inspect a backup and restore test, maintenance/locking impact and
+fresh counts before approving any staging-only change. The planner does not
+authorise executing candidate SQL. CI tests apply candidate DDL solely to an
+isolated, synthetic MySQL database on loopback and verify that existing IDs
+survive and new IDs are generated. Never run those fixtures on hosting. Do not
+enable CRON or deploy/merge based solely on this report.
