@@ -24,6 +24,8 @@ setImmediate(()=>{
   assert.doesNotMatch(get('rows').innerHTML,/<img src=x/);
   assert.match(get('categoryGroups').innerHTML,/&lt;script&gt;bad/);
   assert.match(get('rows').innerHTML,/Other listing IDs: #11/);
+  for(const label of ['Activity','Completeness','Missing information','Health check','Description suggestion'])assert.ok(get('rows').innerHTML.includes('data-label="'+label+'"'));
+  assert.match(html,/\.bh-health-table\s*\{display:block;min-width:0\}/);
   for(const [filter,id] of [['gap_price',1],['gap_booking',11],['gap_timetable',2],['strong_duplicates',1],['categories',1]]){
     get('filter').value=filter;listeners.get('filter:change')();
     assert.match(get('status').textContent,/of 1 matching listings/);
