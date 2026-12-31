@@ -12,7 +12,7 @@ function bhActivityLink(activity){
 (function(){
   if(document.querySelector('script[data-bh-header-loader], script[src*="assets/js/header.js"]'))return;
   const script=document.createElement("script");
-  script.src="/assets/js/header.js?v=20261231";
+  script.src="/assets/js/header.js?v=20261231-2";
   script.defer=true;
   script.dataset.bhHeaderLoader="true";
   document.head.appendChild(script);
@@ -830,7 +830,7 @@ void bhHydrateSaved();
 (function(){
   const current=document.currentScript;
   const src=current?.src||new URL("assets/js/app.js",document.baseURI).href;
-  const headerSrc=new URL("header.js?v=20261231",src).href;
+  const headerSrc=new URL("header.js?v=20261231-2",src).href;
   if(!document.querySelector('script[data-bh-header-loader]')){
     const script=document.createElement("script");
     script.src=headerSrc;

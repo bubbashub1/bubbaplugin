@@ -13,7 +13,7 @@
   if(!document.querySelector('link[data-bh-header-style]')){
     const style=document.createElement("link");
     style.rel="stylesheet";
-    style.href=appUrl("assets/css/shared-header-wordmark.css?v=20261231");
+    style.href=appUrl("assets/css/shared-header-wordmark.css?v=20261231-2");
     style.dataset.bhHeaderStyle="true";
     document.head.appendChild(style);
   }

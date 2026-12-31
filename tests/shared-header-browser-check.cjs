@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
   const base = 'http://127.0.0.1:8765';
   const cases = [
     ['/index.html',1366,false], ['/directory.html',1366,false], ['/activity/bradworthy-baby-and-toddler-group',1366,false],
+    ['/auth.html?next=%2Fmy-hub.html',1366,false], ['/auth.html?next=%2Fmy-hub.html',390,false],
     ['/index.html',1200,false], ['/directory.html',1280,true], ['/index.html',1024,false], ['/directory.html',768,false],
     ['/activity/bradworthy-baby-and-toddler-group',390,false], ['/index.html',320,false], ['/directory.html',320,true],
     ['/directory.html',390,true], ['/index.html',1920,false]
@@ -29,7 +30,7 @@ const assert = require('node:assert/strict');
     const actual = await header.evaluate(h => {
       const q=s=>h.querySelector(s), b=e=>{let r=e.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}};
       const logo=q('.bh-header-wordmark'), nav=q('.bh-main-nav'), controls=q('.bh-header-actions'), search=q('.bh-header-search-toggle'), signin=q('.bh-sign-in-btn'),menu=q('.bh-mobile-menu');
-      return {header:b(h), viewport:document.documentElement.clientWidth, logo:b(logo), nav:b(nav), controls:b(controls), search:b(search), signIn:b(signin),menu:b(menu), font:getComputedStyle(logo).fontFamily, background:getComputedStyle(h).backgroundColor, text:logo.textContent, links:[...nav.querySelectorAll('a')].map(e=>({text:e.textContent,box:b(e)})), hasImage:!!q('.bh-header-logo img'), home:q('.bh-header-logo').getAttribute('href')};
+      return {gap:getComputedStyle(h).marginBlockEnd, nextMain:document.querySelector('main')?.getBoundingClientRect().top, heroTop:document.querySelector('.auth-hero')?.getBoundingClientRect().top, header:b(h), viewport:document.documentElement.clientWidth, logo:b(logo), nav:b(nav), controls:b(controls), search:b(search), signIn:b(signin),menu:b(menu), font:getComputedStyle(logo).fontFamily, background:getComputedStyle(h).backgroundColor, text:logo.textContent, links:[...nav.querySelectorAll('a')].map(e=>({text:e.textContent,box:b(e)})), hasImage:!!q('.bh-header-logo img'), home:q('.bh-header-logo').getAttribute('href')};
     });
     assert.equal(actual.text,'Bubba Hub');
     assert.match(actual.font,/Raleway/i);
@@ -37,6 +38,11 @@ const assert = require('node:assert/strict');
     assert.equal(actual.home,base+'/index.html');
     assert.equal(actual.background,'rgb(228, 238, 229)');
     assert.ok(actual.logo.width>0 && actual.logo.height>0);
+    if (path.startsWith('/auth.html')) {
+      assert.ok(parseFloat(actual.gap)>=8 && parseFloat(actual.gap)<=15, 'auth header spacing: '+actual.gap);
+      assert.ok(actual.heroTop-actual.header.bottom>=7.5, 'sign-in banner must not touch the header');
+    }
+    if (path==='/index.html') assert.equal(actual.gap,'0px','preserve existing homepage hero spacing');
     assert.ok(Math.abs(actual.header.left)<1 && Math.abs(actual.header.right-actual.viewport)<1,JSON.stringify(actual));
     assert.ok(actual.logo.left>=0 && actual.logo.right<=actual.viewport,JSON.stringify(actual));
     assert.ok(actual.controls.right<=actual.viewport+1,JSON.stringify(actual));
